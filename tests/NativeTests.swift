@@ -1,0 +1,211 @@
+import AppKit
+import Carbon.HIToolbox
+import Network
+
+@main
+struct NativeTests {
+    static func checkInput() throws {
+        for (name, code) in ["back":123, "forward":124, "full":3, "esc":53] {
+            let pair = try MacInput.events([name])
+            precondition(pair.map(\.type) == [.keyDown, .keyUp])
+            precondition(pair.allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == code })
+        }
+        for (name, code) in ["play":16, "up":0, "down":1, "mute":7] {
+            let pair = try MacInput.events([name])
+            precondition(pair.count == 2)
+            for (event, flags) in zip(pair, [0xa00, 0xb00]) {
+                let native = NSEvent(cgEvent: event)!
+                precondition(native.type == .systemDefined && native.subtype.rawValue == 8)
+                precondition(native.data1 == (code << 16 | flags))
+            }
+        }
+        let click = try MacInput.events(["click"])
+        let move = try MacInput.events(["move","1","-1"])
+        precondition(click.map(\.type) == [.leftMouseDown,.leftMouseUp] && move.first?.type == .mouseMoved)
+        let right = try MacInput.events(["right"])
+        let second = try MacInput.events(["secondClick"])
+        let scroll = try MacInput.events(["scroll","8","-4"])
+        let drag = try MacInput.events(["drag","5","-3"])
+        precondition(right.map(\.type) == [.rightMouseDown, .rightMouseUp])
+        precondition(second.allSatisfy { $0.getIntegerValueField(.mouseEventClickState) == 2 })
+        precondition(scroll.first?.type == .scrollWheel && drag.first?.type == .leftMouseDragged)
+        let main = CGRect(x: 0,y: 0,width: 1440,height: 900)
+        let left = CGRect(x: -1600,y: 0,width: 1600,height: 1000)
+        let origin = CGPoint(x: 10, y: 895)
+        precondition(MacInput.target(from: origin, to: CGPoint(x: 10,y: 945), screens: [main,left]).y == 899)
+        precondition(MacInput.target(from: origin, to: CGPoint(x: -20,y: 899), screens: [main,left]).x == -20)
+        precondition(move[0].getIntegerValueField(.mouseEventDeltaY) == -1)
+        for (name, code) in ["mission":126,"windows":125,"spaceLeft":123,"spaceRight":124] {
+            let chord = try MacInput.events([name])
+            precondition(chord.count == 4 && chord[0].flags == .maskControl && chord[3].flags.isEmpty)
+            precondition(chord[1].type == .keyDown && chord[2].type == .keyUp)
+            for key in chord[1...2] {
+                precondition(key.getIntegerValueField(.keyboardEventKeycode) == code)
+                precondition(key.flags == [.maskControl, .maskSecondaryFn, .maskNumericPad])
+            }
+        }
+        for name in ["zoomIn","zoomOut"] {
+            let pair = try MacInput.events([name])
+            precondition(pair.allSatisfy { $0.flags.contains(name.hasPrefix("zoom") ? .maskCommand : .maskControl) })
+        }
+        let sample = "Тест Hello 123! 🙂"
+        let letters = try MacInput.events(["text", Data(sample.utf8).base64EncodedString()])
+        precondition(letters.count == sample.count * 2)
+        var restored = [UInt16]()
+        for i in stride(from: 0, to: letters.count, by: 2) {
+            var units = [UInt16](repeating: 0, count: 20), length = 0
+            letters[i].keyboardGetUnicodeString(maxStringLength: 20, actualStringLength: &length, unicodeString: &units)
+            restored.append(contentsOf: units.prefix(length))
+        }
+        precondition(String(decoding: restored, as: UTF16.self) == sample)
+        for (name, code) in MacInput.keyboardCodes {
+            for bits in 0...31 {
+                let chord = try MacInput.events(["key", name, String(bits)])
+                let n = bits.nonzeroBitCount
+                precondition(chord.count == 2 + n * 2)
+                precondition(chord[n].type == .keyDown && chord[n + 1].type == .keyUp)
+                let expected = bits & 16 == 0 ? code : (["left":115,"right":119,"up":116,"down":121,"backspace":117][name] ?? code)
+                precondition(chord[n].getIntegerValueField(.keyboardEventKeycode) == expected)
+                if bits & 16 != 0 {
+                    precondition(chord[0].getIntegerValueField(.keyboardEventKeycode) == kVK_Function)
+                    precondition(chord[n].flags.contains(.maskSecondaryFn))
+                }
+                if n > 0 {
+                    precondition(chord.last?.flags.isEmpty == true)
+                    for i in 0..<n {
+                        let first = chord[i], last = chord[chord.count - i - 1]
+                        precondition(first.type == .flagsChanged && last.type == .flagsChanged)
+                        precondition(first.getIntegerValueField(.keyboardEventKeycode) == last.getIntegerValueField(.keyboardEventKeycode))
+                    }
+                }
+            }
+        }
+        let rightArrow = try MacInput.events(["key","right","2"])
+        precondition(rightArrow[1].flags == [.maskControl,.maskSecondaryFn,.maskNumericPad])
+        let copy = try MacInput.events(["key","c","8"])
+        precondition(copy[1].flags == .maskCommand)
+        print("Input checks passed, no events posted")
+    }
+
+    static func main() throws {
+        try checkInput()
+        let local = LAN(device:"lo0",ip:"127.0.0.1",mask:UInt32(0xff000000).bigEndian)
+        precondition(local.contains(IPv4Address("127.0.0.1")!))
+        precondition(!local.contains(IPv4Address("192.168.1.1")!))
+        let server = try Server(lan:local,pin:"123456",assets:URL(fileURLWithPath:FileManager.default.currentDirectoryPath),
+                                port:0,simulate:true)
+        let ready = DispatchSemaphore(value:0)
+        var host = ""
+        server.state = { result in
+            switch result {
+            case .success(let address): host = address
+            case .failure(let error): print(error)
+            }
+            ready.signal()
+        }
+        server.start()
+        defer { server.stop() }
+        guard ready.wait(timeout:.now()+5) == .success, !host.isEmpty else { throw TestError.failed("listen") }
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 4
+        let session = URLSession(configuration:config)
+        func call(_ path: String, _ body: [String:Any]? = nil, status: Int = 200, origin: String? = nil, head: Bool = false) throws -> [String:Any] {
+            var r = URLRequest(url:URL(string:"http://"+host+path)!)
+            if head { r.httpMethod = "HEAD" }
+            if let body {
+                r.httpMethod = "POST"
+                r.setValue("application/json",forHTTPHeaderField:"Content-Type")
+                r.setValue(origin ?? "http://"+host,forHTTPHeaderField:"Origin")
+                r.httpBody = try JSONSerialization.data(withJSONObject:body)
+            }
+            let done = DispatchSemaphore(value:0)
+            let response = Response()
+            session.dataTask(with:r) { data, res, err in
+                response.code = (res as? HTTPURLResponse)?.statusCode ?? 0
+                let policy = (res as? HTTPURLResponse)?.value(forHTTPHeaderField:"Content-Security-Policy")
+                precondition(policy?.contains("frame-ancestors 'none'") == true)
+                response.cache = (res as? HTTPURLResponse)?.value(forHTTPHeaderField:"Cache-Control")
+                response.body = data ?? Data()
+                done.signal()
+            }.resume()
+            guard done.wait(timeout:.now()+6) == .success, response.code == status, response.body.isEmpty == head else {
+                throw TestError.failed("\(path) expected \(status), received \(response.code)")
+            }
+            let image = status == 200 && [".ico",".png",".svg"].contains(where:path.hasSuffix)
+            precondition(response.cache == (image ? "private, max-age=86400" : "no-store"))
+            if image && !head {
+                let file = path.hasSuffix("precomposed.png") ? "apple-touch-icon.png" : String(path.split(separator:"/").last!)
+                let aliases = ["apple-touch-icon-152x152.png":"touch-152.png", "apple-touch-icon-167x167.png":"touch-167.png"]
+                let expected = try Data(contentsOf:URL(fileURLWithPath:"assets/" + (aliases[file] ?? file)))
+                precondition(response.body == expected)
+            }
+            return (try? JSONSerialization.jsonObject(with:response.body) as? [String:Any]) ?? [:]
+        }
+        for path in ["/","/remote.js","/remote.css","/favicon.ico","/favicon-16.png","/favicon-32.png","/favicon-48.png","/favicon-192.png","/icon.png","/penguin.svg","/app.webmanifest","/touch-167.png","/touch-152.png","/apple-touch-icon.png"] {
+            _ = try call(path)
+            if path.hasSuffix(".png") { _ = try call("/icons/v2" + path) }
+        }
+        _ = try call("/apple-touch-icon-precomposed.png")
+        for path in ["/apple-touch-icon-152x152.png","/apple-touch-icon-167x167.png","/assets/favicon-16.png","/assets/favicon-32.png","/assets/favicon-48.png","/assets/penguin.svg","/assets/icon.png","/assets/favicon-192.png","/favicon.ico","/apple-touch-icon.png"] {
+            _ = try call(path,head:true)
+            _ = try call(path)
+        }
+        _ = try call("/assets/Info.plist",status:404)
+        _ = try call("/Build.command",status:404)
+        _ = try call("/login",["pin":"123456"],status:403,origin:"null")
+        _ = try call("/login",["pin":"000000"],status:403)
+        guard let token = try call("/login",["pin":"123456"])["token"] as? String else { throw TestError.failed("pin") }
+        let user = ["token":token]
+        _ = try call("/session",user)
+        guard let second = try call("/login",["pin":"123456"])["token"] as? String else { throw TestError.failed("second") }
+        let devices = server.devices
+        precondition(devices.count == 2 && devices[1].address == "127.0.0.1")
+        _ = try call("/command",["token":second,"cmd":"dragStart"])
+        server.disconnect(devices[1].id)
+        precondition(server.devices.count == 1)
+        _ = try call("/session",["token":second],status:403)
+        _ = try call("/session",user)
+        func command(_ cmd:String, _ params:[String:Any] = [:], _ code:Int = 200) throws {
+            var d = params
+            d["token"] = token
+            d["cmd"] = cmd
+            _ = try call("/command",d,status:code)
+        }
+        try command("other",[:],400)
+        try command("move",["x":false,"y":0],400)
+        try command("move",["x":151,"y":0],400)
+        for cmd in ["play","click","right","spaceRight","dragStart"] { try command(cmd) }
+        try command("drag",["x":2,"y":4])
+        Thread.sleep(forTimeInterval:1.05)
+        try command("drag",["x":2,"y":4],409)
+        let text = ["id":String(repeating:"a",count:24),"text":"Тест Hello 🙂"]
+        try command("text",text)
+        try command("text",text,409)
+        try command("key",["id":String(repeating:"b",count:24),"key":"left","mods":16])
+        server.reset(pin:"")
+        _ = try call("/session",user,status:403)
+        let policy = try call("/pairing")
+        precondition(policy["pinRequired"] as? Bool == false)
+        let next = try call("/login",["pin":""])
+        guard let nextToken = next["token"] as? String else { throw TestError.failed("pin off") }
+        _ = try call("/logout",["token":nextToken])
+        _ = try call("/session",["token":nextToken],status:403)
+        server.reset(pin:"654321")
+        var issued = [String]()
+        for _ in 0..<9 {
+            let login = try call("/login",["pin":"654321"])
+            issued.append(login["token"] as! String)
+        }
+        precondition(server.devices.count == 8)
+        _ = try call("/session",["token":issued[0]],status:403)
+        _ = try call("/session",["token":issued[1]])
+        server.reset(pin:"654321")
+        _ = try call("/session",["token":issued[8]],status:403)
+        for _ in 0..<6 { _ = try call("/login",["pin":"111111"],status:403) }
+        _ = try call("/login",["pin":"111111"],status:429)
+        print("Native loopback checks passed. No system events sent.")
+    }
+    final class Response: @unchecked Sendable { var cache: String?; var code = 0; var body = Data() }
+    enum TestError: Error { case failed(String) }
+}

@@ -1,0 +1,210 @@
+import Foundation
+import Network
+
+struct LAN: Hashable {
+    let device: String
+    let ip: String
+    let mask: UInt32
+
+    func contains(_ address: IPv4Address) -> Bool {
+        guard let local = IPv4Address(ip) else { return false }
+        let bits = address.rawValue.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+        let ours = local.rawValue.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+        return bits & mask == ours & mask
+    }
+
+    static func available() -> [LAN] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let head else { return [] }
+        defer { freeifaddrs(head) }
+        var result = [LAN]()
+        for p in sequence(first:head,next:{$0.pointee.ifa_next}) {
+            let item = p.pointee
+            guard let addr = item.ifa_addr, addr.pointee.sa_family == AF_INET,
+                  let net = item.ifa_netmask, item.ifa_flags & UInt32(IFF_UP | IFF_RUNNING) == UInt32(IFF_UP | IFF_RUNNING) else { continue }
+            let device = String(cString:item.ifa_name)
+            guard device.hasPrefix("en") else { continue }
+            var ip = UnsafeRawPointer(addr).assumingMemoryBound(to:sockaddr_in.self).pointee.sin_addr
+            let prefix = UInt32(bigEndian:ip.s_addr)
+            guard prefix >> 24 == 10 || prefix >> 20 == 0xac1 || prefix >> 16 == 0xc0a8 else { continue }
+            let mask = UnsafeRawPointer(net).assumingMemoryBound(to:sockaddr_in.self).pointee.sin_addr.s_addr
+            var buffer = [CChar](repeating:0,count:Int(INET_ADDRSTRLEN))
+            guard mask != 0, inet_ntop(AF_INET,&ip,&buffer,socklen_t(buffer.count)) != nil else { continue }
+            result.append(LAN(device:device,ip:String(cString:buffer),mask:mask))
+        }
+        return result.sorted { $0.device < $1.device }
+    }
+}
+
+private final class Client {
+    let connection: NWConnection
+    var buffer = Data()
+    var deadline = ProcessInfo.processInfo.systemUptime + 5
+    init(_ connection: NWConnection) { self.connection = connection }
+}
+
+final class Server {
+    private let queue = DispatchQueue(label:"PengRemote.input")
+    private let listener: NWListener
+    private let remote: Remote
+    private let lan: LAN
+    private var clients = [ObjectIdentifier:Client]()
+    private var timer: DispatchSourceTimer?
+    private var running = false
+    private var host = ""
+    var state: ((Result<String,Error>) -> Void)?
+
+    init(lan: LAN, pin: String, assets: URL, port: UInt16 = 8765, simulate: Bool = false) throws {
+        self.lan = lan
+        remote = try Remote(pin:pin,assets:assets,simulate:simulate)
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let config = NWParameters(tls:nil,tcp:tcp)
+        config.allowLocalEndpointReuse = true
+        config.requiredLocalEndpoint = .hostPort(host:NWEndpoint.Host(lan.ip),port:NWEndpoint.Port(rawValue:port)!)
+        listener = try NWListener(using:config)
+    }
+
+    func start() {
+        queue.async { [self] in
+            running = true
+            listener.stateUpdateHandler = { [weak self] value in
+                guard let self, self.running else { return }
+                switch value {
+                case .ready:
+                    guard let port = self.listener.port else { return }
+                    self.host = "\(self.lan.ip):\(port.rawValue)"
+                    self.state?(.success(self.host))
+                case .failed(let error), .waiting(let error):
+                    self.shutdown()
+                    self.state?(.failure(error))
+                default: break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                guard let self, self.running, !self.host.isEmpty, self.clients.count < 12,
+                      case .hostPort(.ipv4(let ip),_) = connection.endpoint, self.lan.contains(ip) else {
+                    connection.cancel()
+                    return
+                }
+                let client = Client(connection)
+                self.clients[ObjectIdentifier(client)] = client
+                connection.start(queue:self.queue)
+                self.receive(client)
+            }
+            let clock = DispatchSource.makeTimerSource(queue:queue)
+            clock.schedule(deadline:.now(),repeating:.milliseconds(100))
+            clock.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.remote.tick()
+                for client in self.clients.values where client.deadline < ProcessInfo.processInfo.systemUptime {
+                    self.close(client)
+                }
+            }
+            timer = clock
+            clock.resume()
+            listener.start(queue:queue)
+        }
+    }
+
+    var devices: [RemoteDevice] { queue.sync { remote.devices } }
+    func disconnect(_ id: UUID) { queue.sync { remote.disconnect(id) } }
+
+    func reset(pin: String) {
+        queue.sync {
+            for client in clients.values { close(client) }
+            remote.reset(pin:pin)
+        }
+    }
+
+    func stop() { queue.sync { shutdown() } }
+    private func shutdown() {
+        running = false
+        timer?.cancel()
+        timer = nil
+        listener.cancel()
+        for client in clients.values { close(client) }
+        remote.reset(pin:"")
+    }
+    private func close(_ client: Client) {
+        clients.removeValue(forKey:ObjectIdentifier(client))
+        client.connection.cancel()
+    }
+
+    private func receive(_ client: Client) {
+        client.connection.receive(minimumIncompleteLength:1, maximumLength:16384) { [weak self,weak client] data,_,done,error in
+            guard let self, let client, self.running, self.clients[ObjectIdentifier(client)] != nil else { return }
+            guard error == nil, let data, !data.isEmpty else { self.close(client); return }
+            client.buffer.append(data)
+            guard client.buffer.count <= 16384 else { self.close(client); return }
+            do {
+                if let reply = try self.parse(client.buffer, client.connection.endpoint) {
+                    self.send(reply,to:client,finish:done || reply.code >= 400)
+                } else if done { self.close(client) }
+                else { self.receive(client) }
+            } catch { self.send(Reply(400,"Некорректный запрос"),to:client,finish:true) }
+        }
+    }
+
+    // One bounded HTTP/1.1 request at a time. No chunked transfers or pipelining.
+    private enum Invalid: Error { case request }
+    private func parse(_ data: Data, _ endpoint: NWEndpoint) throws -> Reply? {
+        guard let marker = data.range(of:Data("\r\n\r\n".utf8)) else {
+            if data.count > 12288 { throw Invalid.request }
+            return nil
+        }
+        guard marker.lowerBound <= 12288,
+              let head = String(data:data[..<marker.lowerBound],encoding:.utf8) else { throw Invalid.request }
+        let lines = head.components(separatedBy:"\r\n")
+        let first = lines[0].split(separator:" ")
+        guard first.count == 3, first[2] == "HTTP/1.1" else { throw Invalid.request }
+        var headers = [String:String]()
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of:":") else { throw Invalid.request }
+            let name = line[..<colon].lowercased()
+            guard !name.isEmpty, !name.contains(where:{$0.isWhitespace}), headers[name] == nil else { throw Invalid.request }
+            headers[name] = line[line.index(after:colon)...].trimmingCharacters(in:.whitespaces)
+        }
+        guard headers["host"] == host, headers["transfer-encoding"] == nil else { return Reply(403,"Неверный адрес") }
+        let path = String(first[1])
+        let body = data[marker.upperBound...]
+        if first[0] == "GET" || first[0] == "HEAD" {
+            guard body.isEmpty, headers["content-length"] == nil || headers["content-length"] == "0" else { throw Invalid.request }
+            return remote.handle(path,nil)
+        }
+        guard first[0] == "POST", headers["origin"] == "http://" + host,
+              headers["content-type"]?.lowercased().split(separator:";").first == "application/json" else {
+            return Reply(403,"Недопустимый источник")
+        }
+        guard let raw = headers["content-length"], raw.allSatisfy({$0.isNumber}),
+              let length = Int(raw), (1...4095).contains(length), body.count <= length else { throw Invalid.request }
+        if body.count < length { return nil }
+        guard case .hostPort(.ipv4(let ip),_) = endpoint else { throw Invalid.request }
+        let agent = headers["user-agent"] ?? ""
+        let device: String
+        if headers["x-peng-device"] == "iPad" || agent.contains("iPad") { device = "iPad" }
+        else if agent.contains("iPhone") { device = "iPhone" }
+        else if agent.contains("Macintosh") { device = "Mac" }
+        else if agent.contains("Android") { device = "Android" }
+        else { device = "Браузер" }
+        return remote.handle(path,Data(body),device:device,address:ip.debugDescription)
+    }
+
+    private func send(_ reply: Reply, to client: Client, finish: Bool) {
+        let cache = reply.mime.hasPrefix("image/") ? "private, max-age=86400" : "no-store"
+        let headers = ["HTTP/1.1 \(reply.code) \(reply.code == 200 ? "OK" : "Error")",
+                       "Content-Type: \(reply.mime)", "Content-Length: \(reply.body.count)",
+                       "Cache-Control: " + cache, "X-Frame-Options: DENY", "X-Content-Type-Options: nosniff",
+                       "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                       "Referrer-Policy: no-referrer", "Connection: \(finish ? "close" : "keep-alive")","",""]
+        let headersOnly = client.buffer.starts(with: "HEAD ".utf8)
+        client.buffer.removeAll(keepingCapacity:true)
+        let response = Data(headers.joined(separator:"\r\n").utf8) + (headersOnly ? Data() : reply.body)
+        client.connection.send(content:response,completion:.contentProcessed { [weak self,weak client] error in
+            guard let self, let client, self.running else { return }
+            if finish || error != nil { self.close(client); return }
+            client.deadline = ProcessInfo.processInfo.systemUptime + 5
+            self.receive(client)
+        })
+    }
+}

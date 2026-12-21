@@ -1,0 +1,638 @@
+const $ = id => document.getElementById(id);
+let token = sessionStorage.getItem('token') || '';
+const movedFingers = new Set();
+const points = new Map(), pad = $('pad'), queue = [];
+let busy = false, generation = 0, speed = 1;
+let mode = 'idle', start, last, started, previousTap, holdTimer, heartbeat;
+let dx = 0, dy = 0, motion = 'move', tapOK = false, second = false;
+function setSpeed(value) {
+  speed = Math.max(.5, Math.min(3, Number(value) || 1));
+  $('speed').value = speed;
+  $('factor').textContent = speed + '×';
+}
+try { setSpeed(localStorage.getItem('speed')); } catch { setSpeed(1); }
+$('speed').oninput = () => {
+  setSpeed($('speed').value);
+  try { localStorage.setItem('speed', String(speed)); } catch {}
+};
+function clearGesture() {
+  clearTimeout(holdTimer);
+  clearInterval(heartbeat);
+  mode = 'idle';
+  dx = dy = 0;
+  points.clear();
+  $('trace').style.opacity = 0;
+}
+let mods = 0, composing = false;
+const draft = $('draft');
+let mirror = '', cursor = 0, toast;
+function prime() { mirror = draft.value = ''; cursor = 0; composing = false; }
+function notify(message) {
+  clearTimeout(toast);
+  $('status').textContent = translate(message);
+  toast = setTimeout(() => { $('status').textContent = ''; }, 3200);
+}
+let macName = 'Mac';
+function connection(ok, name) {
+  if (ok && typeof name === 'string') macName = name.trim() || 'Mac';
+  $('deviceName').textContent = macName;
+  $('linkState').dataset.ok = String(ok);
+  $('linkState').textContent = ok ? macName : translate('Нет связи с Mac');
+}
+function clearMods() {
+  mods = 0;
+  for (const b of $('keypad').querySelectorAll('[data-mod]')) b.setAttribute('aria-pressed','false');
+}
+function reset() {
+  clearMods();
+  generation++;
+  queue.length = 0;
+  previousTap = null;
+  clearGesture();
+}
+function show() {
+  $('login').hidden = !!token;
+  $('remote').hidden = !token;
+  $('keyboard').hidden = true;
+  prime();
+  if ($('prefs').open) $('prefs').close();
+}
+show();
+
+let activeCommand;
+async function api(path, data) {
+  const controller = new AbortController();
+  if (path === '/command') activeCommand = controller;
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const headers = {'Content-Type':'application/json'};
+    if (path === '/login' && window.navigator?.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1)
+      headers['X-Peng-Device'] = 'iPad';
+    const response = await fetch(path, {method:'POST', headers,
+      body:JSON.stringify(data), signal:controller.signal});
+    const result = await response.json();
+    if (!response.ok) {
+      if (response.status === 403 && path !== '/login' && token === data.token) {
+        token = '';
+        sessionStorage.removeItem('token');
+        reset(); show(); refreshPolicy();
+      }
+      throw Error(result.error || 'Ошибка соединения');
+    }
+    return result;
+  } finally {
+    if (activeCommand === controller) activeCommand = undefined;
+    clearTimeout(timer);
+  }
+}
+
+const pin = $('pin');
+const slots = Array.from($('digits').children);
+function renderPin() {
+  const clean = pin.value.replace(/[^0-9]/g,'').slice(0,6);
+  if (pin.value !== clean) pin.value = clean;
+  pin.setSelectionRange(clean.length,clean.length);
+  for (const [i,slot] of slots.entries()) {
+    const digit = clean[i] || '';
+    slot.dataset.current = String(i === clean.length);
+    if (slot.textContent === digit) continue;
+    slot.replaceChildren();
+    if (digit) {
+      const glyph = document.createElement('span');
+      glyph.textContent = digit;
+      slot.append(glyph);
+    }
+  }
+}
+let autoTimer, pinRequired = true;
+const english = {
+  "Введите шестизначный PIN": "Enter the six-digit PIN",
+  "из PengRemote на Mac": "from PengRemote on your Mac",
+  "Шестизначный PIN с Mac": "Six-digit PIN from your Mac",
+  "Подключиться ": "Connect ",
+  "Проверка связи": "Checking connection",
+  "Настройки и жесты": "Settings and gestures",
+  "Назад": "Back",
+  "Пуск или пауза": "Play or pause",
+  "Вперёд": "Forward",
+  "Тише": "Volume down",
+  "Без звука": "Mute",
+  "Громче": "Volume up",
+  "На весь экран": "Full screen",
+  "Клавиатура": "Keyboard",
+  "Тачпад": "Trackpad",
+  "Левая": "Left",
+  "Правая": "Right",
+  "Настройки": "Settings",
+  "Готово": "Done",
+  "Скорость курсора ": "Pointer speed ",
+  "Жесты": "Gestures",
+  "Один палец": "One finger",
+  "Тап для клика. Двойной тап с удержанием для перетаскивания.": "Tap to click. Double-tap and hold to drag.",
+  "Два пальца": "Two fingers",
+  "Тап для правого клика. Ведите для прокрутки, разводите для увеличения.": "Tap to right-click. Slide to scroll or pinch to zoom.",
+  "Три пальца": "Three fingers",
+  "Влево и вправо для смены рабочих столов. Вверх для обзора окон, вниз для окон приложения.": "Swipe left or right to switch desktops, up for Mission Control or down for app windows.",
+  "В Safari откройте «Поделиться» → «На экран Домой».": "In Safari, choose Share → Add to Home Screen.",
+  "Отключиться от Mac": "Disconnect from Mac",
+  "К пульту": "Remote",
+  "Текст на Mac": "Text on Mac",
+  "Печатайте здесь": "Type here",
+  "Ввод сразу в активное окно Mac. Не вводите пароли.": "Text goes directly to the active Mac window. Avoid typing passwords.",
+  "Пробел": "Space",
+  "Буквы, цифры и знаки": "Letters, numbers and symbols",
+  "Нет связи с Mac": "Mac disconnected",
+  "Ошибка соединения": "Connection error",
+  "Введите шестизначный PIN из PengRemote на Mac": "Enter the six-digit PIN from PengRemote on your Mac",
+  "На Mac разрешено подключение без PIN": "Your Mac allows connections without a PIN",
+  "Сеанс завершён. Введите PIN с Mac.": "Session ended. Enter the PIN from your Mac.",
+  "Локальный выход. Для сброса всех сеансов остановите сервер.": "Signed out locally. Stop the server to end all sessions.",
+  "Нет ответа от Mac. Проверьте подключение.": "No response from your Mac. Check the connection.",
+  "Связь медленная. Повторите действие.": "Slow connection. Try again.",
+  "Клавиша не отправлена. Проверьте соединение.": "Key not sent. Check the connection.",
+  "Дождитесь отправки ввода": "Wait for typing to finish",
+  "Для сочетания выберите клавишу на панели.": "Choose a key on the panel for this shortcut.",
+  "Вставьте одну строку до 256 символов.": "Paste one line of up to 256 characters.",
+  "Слишком много правок за раз. Измените меньший фрагмент.": "Too many edits. Change a smaller selection.",
+  "Вставляйте текст по одной строке.": "Paste one line at a time.",
+  "Жест короткий или по диагонали": "Swipe farther in a straight line",
+  "Жест прерван на телефоне": "Gesture interrupted",
+  "Язык": "Language",
+  "Неверный PIN": "Incorrect PIN",
+  "Нет такой страницы": "Page not found",
+  "Слишком много запросов": "Too many requests",
+  "Проверьте данные запроса": "Invalid request data",
+  "Подождите минуту перед следующей попыткой": "Wait a minute before trying again",
+  "Подключитесь заново": "Please reconnect",
+  "Пульт занят": "Remote busy",
+  "Перетаскивание завершено": "Drag ended",
+  "Повторная отправка отменена": "Duplicate input skipped",
+  "Разрешите PengRemote управление в настройках универсального доступа Mac.": "Allow PengRemote in Accessibility settings on your Mac.",
+  "Некорректный запрос": "Invalid request",
+  "Неверный адрес": "Invalid address",
+  "Недопустимый источник": "Invalid origin"
+};
+let language = 'ru';
+function translate(text) {
+  return language === 'en' ? english[text] ?? text : text;
+}
+const labels = [];
+for (const el of document.querySelectorAll('body *:not(script)')) {
+  for (const node of el.childNodes) {
+    if (node.nodeType === 3 && Object.hasOwn(english, node.data)) {
+      const original = node.data;
+      labels.push(() => { node.data = translate(original); });
+    }
+  }
+  for (const attr of ['aria-label','placeholder']) {
+    const original = el.getAttribute(attr);
+    if (original) labels.push(() => el.setAttribute(attr, translate(original)));
+  }
+}
+function setLanguage(value) {
+  language = value === 'en' ? 'en' : 'ru';
+  document.documentElement.lang = $('language').value = language;
+  for (const update of labels) update();
+  if ($('linkState').dataset.ok === 'true') $('linkState').textContent = macName;
+  else if ($('linkState').dataset.ok === 'false') connection(false);
+  $('status').textContent = '';
+  updatePrompt();
+}
+function updatePrompt() {
+  $('prompt').textContent = translate(pinRequired ? 'Введите шестизначный PIN из PengRemote на Mac' : 'На Mac разрешено подключение без PIN');
+}
+$('language').onchange = () => {
+  setLanguage($('language').value);
+  try { localStorage.setItem('language', language); } catch {}
+};
+let savedLanguage;
+try { savedLanguage = localStorage.getItem('language'); } catch {}
+setLanguage(savedLanguage);
+
+function changedPin() {
+  renderPin();
+  clearTimeout(autoTimer);
+  if (pinRequired && pin.value.length === 6 && !pin.readOnly) {
+    // Let the last digit settle and allow correction before sending.
+    autoTimer = setTimeout(() => {
+      if (!document.hidden && !$('login').hidden && pin.value.length === 6) $('pair').requestSubmit();
+    }, 220);
+  }
+}
+pin.oninput = changedPin;
+pin.onclick = renderPin;
+function fitPin() {
+  const view = window.visualViewport;
+  const login = $('login');
+  if (!view || !pin.dataset.focused || login.hidden) {
+    delete login.dataset.compact;
+    return;
+  }
+  login.dataset.compact = view.height < 270 ? 'small' : 'regular';
+  login.style.setProperty('--visible-top', view.offsetTop + 'px');
+  login.style.setProperty('--visible-height', view.height + 'px');
+}
+window.visualViewport?.addEventListener('resize', fitPin);
+window.visualViewport?.addEventListener('scroll', fitPin);
+pin.onfocus = () => { pin.dataset.focused = 'yes'; renderPin(); fitPin(); };
+pin.onblur = () => { delete pin.dataset.focused; setTimeout(fitPin, 180); };
+pin.onpaste = event => {
+  const raw = event.clipboardData?.getData('text');
+  if (raw == null) return;
+  event.preventDefault();
+  const digits = raw.replace(/[^0-9]/g,'');
+  if (digits) pin.value = digits.length >= 6 ? digits.slice(0,6) : (pin.value+digits).slice(0,6);
+  changedPin();
+};
+function clearPin() {
+  clearTimeout(autoTimer);
+  pin.value = '';
+  renderPin();
+}
+clearPin();
+$('pair').onsubmit = async e => {
+  e.preventDefault();
+  clearTimeout(autoTimer);
+  if ($('connect').disabled || (pinRequired && !/^[0-9]{6}$/.test(pin.value))) return;
+  $('connect').disabled = pin.readOnly = true;
+  try {
+    const session = await api('/login', {pin:pin.value});
+    token = session.token;
+    sessionStorage.setItem('token', token);
+    show();
+    connection(true,session.computerName); $('status').textContent = '';
+  } catch (e) { notify(e.message); }
+  finally {
+    clearPin();
+    $('connect').disabled = pin.readOnly = false;
+    if (!token && pinRequired) pin.focus();
+  }
+};
+
+async function refreshPolicy() {
+  try {
+    const response = await fetch('/pairing',{cache:'no-store'});
+    if (!response.ok || token) return;
+    const required = (await response.json()).pinRequired !== false;
+    if (required === pinRequired || token) return;
+    pinRequired = required;
+    clearPin();
+    pin.disabled = $('pinField').hidden = !required;
+    updatePrompt();
+  } catch { /* Keep PIN required if the server is unreachable. */ }
+}
+async function checkSession() {
+  if (!token && !document.hidden) return refreshPolicy();
+  if (!token || document.hidden) return;
+  const current = token, checkedGeneration = generation;
+  try {
+    const session = await api('/session',{token:current});
+    if (token === current && generation === checkedGeneration) connection(true,session.computerName);
+  } catch (e) {
+    if (token === current && generation === checkedGeneration) connection(false);
+    else if (!token) notify('Сеанс завершён. Введите PIN с Mac.');
+  }
+}
+$('settings').onclick = () => $('prefs').showModal();
+$('done').onclick = () => $('prefs').close();
+$('logout').onclick = async () => {
+  const previous = token;
+  token = ''; sessionStorage.removeItem('token'); reset(); show(); refreshPolicy();
+  try { await api('/logout',{token:previous}); }
+  catch { notify('Локальный выход. Для сброса всех сеансов остановите сервер.'); }
+};
+setInterval(checkSession,15000);
+window.addEventListener('pageshow',checkSession);
+window.addEventListener('offline', () => {
+  clearPin();
+  if (!token) return;
+  reset();
+  activeCommand?.abort();
+  clearMods();
+  show();
+  connection(false);
+});
+window.addEventListener('online',checkSession);
+async function drain() {
+  if (busy) return;
+  busy = true;
+  while (queue.length && token) {
+    const id = generation;
+    try {
+      const item = queue.shift();
+      await api('/command', {token, ...item});
+      if (id === generation && $('linkState').dataset.ok !== 'true') connection(true);
+    } catch (e) {
+      if (id === generation) {
+        reset(); prime();
+        if (e.name === 'TypeError' || e.name === 'AbortError') {
+          connection(false); notify('Нет ответа от Mac. Проверьте подключение.');
+        } else notify(e.message);
+      }
+    }
+  }
+  busy = false;
+}
+
+function flush(cmd) {
+  if (!token || document.hidden) return;
+  const clamp = n => Math.max(-150, Math.min(150, Math.round(n)));
+  while (Math.round(dx) || Math.round(dy)) {
+    if (queue.length >= 8) break;
+    const x = clamp(dx), y = clamp(dy);
+    queue.push({cmd:motion, x, y});
+    dx -= x; dy -= y;
+  }
+  if (queue.length >= 8 && (cmd || Math.round(dx) || Math.round(dy))) {
+    reset();
+    notify('Связь медленная. Повторите действие.');
+    return;
+  }
+  if (cmd) queue.push({cmd});
+  drain();
+}
+function sendKeyboard(command) {
+  const tail = queue[queue.length - 1];
+  if (command.cmd === 'text' &&  tail?.cmd === 'text' &&
+      tail.text.length + command.text.length <= 256 && !document.hidden && token && !$('keyboard').hidden) {
+    tail.text += command.text;
+    return true;
+  }
+  if (!token || document.hidden || $('keyboard').hidden || queue.length >= 16) {
+    notify('Клавиша не отправлена. Проверьте соединение.');
+    return false;
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const id = Array.from(bytes, n => n.toString(16).padStart(2,'0')).join('');
+  queue.push({...command, id});
+  drain();
+  return true;
+}
+$('openKeys').onclick = () => {
+  if (!token || points.size) return;
+  previousTap = null;
+  $('remote').hidden = true;
+  $('keyboard').hidden = false;
+  $('letters').open = false;
+  prime();
+  window.scrollTo(0,0);
+  $('draft').focus();
+};
+$('closeKeys').onclick = () => {
+  if (queue.length) {
+    notify('Дождитесь отправки ввода');
+    return;
+  }
+  reset();
+  show();
+  $('openKeys').focus();
+};
+function pressKey(key) {
+  if (sendKeyboard({cmd:'key',key,mods})) {
+    const chars = splitText(mirror);
+    if (!mods && key === 'backspace' && cursor > 0) chars.splice(--cursor,1);
+    else if ((!mods && key === 'delete') || (mods === 16 && key === 'backspace')) chars.splice(cursor,1);
+    else if (!mods && key === 'left') cursor = Math.max(0,cursor-1);
+    else if (!mods && key === 'right') cursor = Math.min(chars.length,cursor+1);
+    else if (!mods && (key === 'space' || key === 'return' || /^[a-z0-9]$/.test(key))) {
+      chars.splice(cursor++,0,key === 'space' ? ' ' : key === 'return' ? '\n' : key);
+    } else if (!(mods === 8 && key === 'c')) { chars.length = cursor = 0; }
+    mirror = chars.join('');
+    restoreMirror();
+  }
+  clearMods();
+}
+const punctuation = {
+  '-':'minus','=':'equal','[':'lbracket',']':'rbracket','\\':'backslash',
+  ';':'semicolon',"'":'quote',',':'comma','.':'period','/':'slash','`':'grave',' ':'space'
+};
+const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined,{granularity:'grapheme'}) : null;
+const splitText = s => segmenter ? Array.from(segmenter.segment(s), x=>x.segment) : Array.from(s);
+function restoreMirror() {
+  draft.value = mirror;
+  const pos = splitText(mirror).slice(0,cursor).join('').length;
+  draft.setSelectionRange(pos,pos);
+}
+function commitInput() {
+  if (composing || $('keyboard').hidden) return;
+  const old = splitText(mirror), next = splitText(draft.value);
+  if (draft.value === mirror) return;
+  const caret = splitText(draft.value.slice(0,draft.selectionStart ?? draft.value.length)).length;
+  let a = 0, end = old.length, stop = next.length;
+  while (a < Math.min(caret,old.length,next.length) && old[a] === next[a]) a++;
+  while (end > a && stop > a && old[end-1] === next[stop-1]) { end--; stop--; }
+  const value = next.slice(a,stop).join('');
+  if (mods) {
+    restoreMirror();
+    const key = /^[a-z0-9]$/i.test(value) ? value.toLowerCase() : punctuation[value];
+    if (typeof key === 'string') pressKey(key);
+    else { clearMods(); notify('Для сочетания выберите клавишу на панели.'); }
+    return;
+  }
+  const actions = [];
+  function move(n) {
+    for(let i=0;i<Math.abs(n);i++) actions.push({cmd:'key',key:n>0?'right':'left',mods:0});
+  }
+  move(end-cursor);
+  for(let i=a;i<end;i++) actions.push({cmd:'key',key:'backspace',mods:0});
+  if (value === '\n') actions.push({cmd:'key',key:'return',mods:0});
+  else if (value) {
+    if (value.length > 256 || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value)) {
+      restoreMirror(); notify('Вставьте одну строку до 256 символов.'); return;
+    }
+    actions.push({cmd:'text',text:value});
+  }
+  move(caret-stop);
+  if (actions.length + queue.length > 16) {
+    restoreMirror(); notify('Слишком много правок за раз. Измените меньший фрагмент.'); return;
+  }
+  for(const action of actions) {
+    if (!sendKeyboard(action)) { restoreMirror(); return; }
+  }
+  mirror = draft.value;
+  cursor = caret;
+}
+draft.oncompositionstart = () => { composing = true; };
+draft.oncompositionend = () => { composing = false; commitInput(); };
+draft.oninput = e => { if (!e.isComposing) commitInput(); };
+draft.onbeforeinput = e => {
+  if (composing || !e.cancelable) return;
+  if (e.inputType === 'deleteContentBackward' && !draft.selectionEnd && cursor === 0) {
+    e.preventDefault(); pressKey('backspace');
+  }
+  if (e.inputType === 'insertFromPaste' && e.data && /[\r\n]/.test(e.data)) {
+    e.preventDefault(); notify('Вставляйте текст по одной строке.');
+  }
+};
+$('keypad').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.mod) {
+    const bit = Number(b.dataset.mod);
+    mods ^= bit;
+    if (mods & 15) $('letters').open = true;
+    b.setAttribute('aria-pressed',String(!!(mods & bit)));
+  } else if (b.dataset.key) {
+    pressKey(b.dataset.key);
+  }
+};
+function geometry() {
+  const fingers = [...points.values()];
+  const mean = axis => fingers.reduce((n, p) => n + p[axis], 0) / fingers.length;
+  const [a,b] = fingers;
+  return {x:mean('x'), y:mean('y'), span:b ? Math.hypot(a.x-b.x,a.y-b.y) : 0};
+}
+function beginDrag() {
+  if (mode !== 'one' || !second) return;
+  mode = motion = 'drag';
+  tapOK = false;
+  flush('dragStart');
+  if (mode !== 'drag') return;
+  heartbeat = setInterval(() => {
+    if (!busy && !queue.length && mode === 'drag') {
+      queue.push({cmd:'drag',x:0,y:0});
+      drain();
+    }
+  }, 250);
+}
+function cancel() {
+  const held = mode === 'drag';
+  reset();
+  if (held && !document.hidden) flush('dragEnd');
+}
+document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
+  if (points.size) return;
+  previousTap = null;
+  flush(b.dataset.c);
+});
+pad.oncontextmenu = e => e.preventDefault();
+// Keep wheel input inside the pad and batch it at the same cadence as touch.
+pad.addEventListener('wheel', e => {
+  if (!token || document.hidden || $('remote').hidden || points.size || e.ctrlKey) return;
+  e.preventDefault();
+  const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 140 : 1;
+  motion = 'scroll';
+  dx = Math.max(-300,Math.min(300,dx - e.deltaX * scale));
+  dy = Math.max(-300,Math.min(300,dy - e.deltaY * scale));
+  previousTap = null;
+}, {passive:false});
+window.addEventListener('resize', () => {
+  if (points.size) cancel();
+});
+pad.onpointerdown = e => {
+  if (mode === 'blocked' || !token) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) {
+    if (e.button === 2 && !points.size) {
+      e.preventDefault();
+      previousTap = null;
+      flush('right');
+    }
+    return;
+  }
+  pad.setPointerCapture(e.pointerId);
+  points.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  clearTimeout(holdTimer);
+  if (mode === 'drag' || points.size > 3) {
+    if (mode === 'drag') flush('dragEnd');
+    clearInterval(heartbeat);
+    mode = 'blocked';
+    return;
+  }
+  if (points.size === 1 && motion === 'scroll' && (dx || dy)) flush();
+  dx = dy = 0;
+  movedFingers.clear();
+  start = last = geometry();
+  if (points.size === 1) {
+    mode = 'one';
+    motion = 'move';
+    started = Date.now();
+    tapOK = true;
+    second = previousTap && started - previousTap.time < 320 &&
+      Math.hypot(start.x-previousTap.x,start.y-previousTap.y) < 30;
+    previousTap = null;
+    if (second) holdTimer = setTimeout(beginDrag, 220);
+  } else {
+    previousTap = null;
+    tapOK = tapOK && mode === 'one' && Date.now()-started < 180;
+    mode = points.size === 2 ? 'two' : 'three';
+
+  }
+};
+pad.onpointermove = e => {
+  if (!points.has(e.pointerId) || mode === 'blocked') return;
+  points.set(e.pointerId, {x:e.clientX,y:e.clientY});
+  if (points.size === 1) {
+    const r = pad.getBoundingClientRect();
+    const style = $('trace').style;
+    style.left = (e.clientX-r.left)+'px'; style.top = (e.clientY-r.top)+'px'; style.opacity = 1;
+  }
+  const now = geometry(), x = now.x-start.x, y = now.y-start.y;
+  const distance = Math.hypot(x,y), spread = now.span-start.span;
+  if (mode === 'three') {
+    movedFingers.add(e.pointerId);
+    if (movedFingers.size < 2 || Math.max(Math.abs(x),Math.abs(y)) < 32) return;
+    let cmd;
+    if (Math.abs(y) > 1.25*Math.abs(x)) cmd = y < 0 ? 'mission' : 'windows';
+    else if (Math.abs(x) > 1.25*Math.abs(y)) {
+      cmd = x < 0 ? 'spaceRight' : 'spaceLeft';
+    }
+    if (cmd) { mode = 'blocked'; flush(cmd); }
+    return;
+  }
+  if (mode === 'two') {
+    movedFingers.add(e.pointerId);
+    if (distance > 4 || Math.abs(spread) > 7) tapOK = false;
+    // Safari delivers each finger separately, even during parallel motion.
+    if (movedFingers.size < 2 && Math.abs(spread) > distance) return;
+    if (Math.abs(spread) >= 16 && Math.abs(spread) > 1.5*distance) mode = 'pinch';
+    else if (distance >= 7 && distance > Math.abs(spread)*0.65) mode = motion = 'scroll';
+    else return;
+  }
+  if (mode === 'pinch') {
+    if (Math.abs(now.span-last.span) >= 30) {
+      flush(now.span > last.span ? 'zoomIn' : 'zoomOut');
+      last = now;
+    }
+    return;
+  }
+  if (mode === 'one' && tapOK) {
+    if (distance < 5) return;
+    tapOK = false;
+    if (second) beginDrag();
+  }
+  const scale = mode === 'scroll' ? 1.5 : 2*speed;
+  dx += (now.x-last.x)*scale;
+  dy += (now.y-last.y)*scale;
+  last = now;
+};
+pad.onpointerup = e => {
+  if (!points.has(e.pointerId)) return;
+  pad.onpointermove(e);
+  points.delete(e.pointerId);
+  clearTimeout(holdTimer);
+  clearInterval(heartbeat);
+  if (mode === 'one' && tapOK && Date.now()-started < 450) {
+    flush(second ? 'secondClick' : 'click');
+    if (!second) previousTap = {...start,time:Date.now()};
+  } else if (mode === 'two' && tapOK && Date.now()-started < 320) {
+    flush('right');
+  } else if (mode === 'three') {
+    notify('Жест короткий или по диагонали');
+  } else if (mode === 'drag') flush('dragEnd');
+  else if (mode !== 'blocked') flush();
+  if (points.size) mode = 'blocked';
+  else clearGesture();
+};
+pad.onpointercancel = pad.onlostpointercapture = e => {
+  if (points.has(e.pointerId)) {
+    if (mode === 'three') notify('Жест прерван на телефоне');
+    cancel();
+  }
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSession(); else {
+  cancel();
+  if (!$('keyboard').hidden) show();
+} });
+window.addEventListener('pagehide', () => { clearPin(); cancel(); });
+window.addEventListener('blur', cancel);
+setInterval(() => { if (!busy && (dx || dy)) flush(); }, 17);

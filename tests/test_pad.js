@@ -1,0 +1,336 @@
+// Run from the project root with node --test tests/test_pad.js.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+
+function setup(signedIn=true, visualViewport) {
+  const elements = {}, requests = [], bodies = [], listeners = {};
+  const get = id => elements[id] ??= {children:[],addEventListener:(name,fn)=>{listeners[name]=fn;}, style:{}, dataset:{}, getBoundingClientRect:()=>({left:0,top:0}), setPointerCapture() {}, setSelectionRange() {}, setAttribute() {}, focus() {}, querySelectorAll:()=>[]};
+  get('digits').children = Array.from({length:6},()=>({
+    dataset:{}, textContent:'', replaceChildren(){this.textContent='';},
+    append(node){this.textContent=node.textContent; this.glyph=node;}
+  }));
+  get("pair").requestSubmit = () => get("pair").onsubmit({preventDefault(){}});
+  const source = fs.readFileSync('remote.js', 'utf8');
+  const button = {dataset:{c:'click'}};
+  const document = {documentElement:{},createElement:()=>({}),getElementById:get, querySelectorAll:q=>q.startsWith('body') ? [] : [button],
+    addEventListener:(name, fn) => {listeners[name] = fn;}};
+  vm.runInNewContext(source, {
+    document, crypto:require('node:crypto').webcrypto, window:{visualViewport,addEventListener:(name,fn)=>{listeners[name]=fn;},scrollTo() {}}, sessionStorage:{getItem:()=>signedIn,setItem(){},removeItem(){}},
+    setInterval(fn,ms) {if(ms===17)listeners.frame=fn;}, clearInterval() {}, setTimeout, clearTimeout, AbortController,
+    fetch:async (_, options) => {
+      bodies.push(JSON.parse(options.body)); requests.push(bodies.at(-1).cmd);
+      return {ok:true, json:async () => ({token:true, computerName:"Тестовый Mac"})};
+    }
+  });
+  return {pad:get('pad'), button, requests, document, listeners, bodies, get};
+}
+const touch = (x, id=1) => ({isPrimary:id===1, pointerId:id, clientX:x, clientY:0});
+test('movement is sent before click', async () => {
+  const {pad, button, requests} = setup();
+  pad.onpointerdown(touch(0));
+  pad.onpointerup(touch(100));
+  button.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, ['move','move','click']);
+});
+test('two fingers produce only one right click', () => {
+  const {pad, requests} = setup();
+  pad.onpointerdown(touch(0));
+  pad.onpointerdown(touch(0,2));
+  pad.onpointerup(touch(0,2));
+  pad.onpointerup(touch(0));
+  assert.deepEqual(requests, ['right']);
+});
+test('hiding page discards queued clicks', async () => {
+  const {button, requests, document, listeners} = setup();
+  button.onclick();
+  button.onclick();
+  document.hidden = true;
+  listeners.visibilitychange();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, ['click']);
+});
+test('every keyboard and media button sends its own command', async () => {
+  const commands = [...fs.readFileSync('index.html','utf8').matchAll(/data-c="([^"]+)"/g)]
+    .map(match => match[1]).filter(cmd => !['click','right'].includes(cmd));
+  assert.deepEqual(commands.sort(), ['back','down','esc','forward','full','mute','play','up']);
+  for (const cmd of commands) {
+    const {button, requests} = setup();
+    button.dataset.c = cmd;
+    button.onclick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests, [cmd]);
+  }
+});
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const finger = (id,x,y=0) => ({pointerId:id, clientX:x, clientY:y});
+function tap(pad) { pad.onpointerdown(touch(10)); pad.onpointerup(touch(10)); }
+test('buttons below pad dispatch distinct left and right clicks', async () => {
+  const html = fs.readFileSync('index.html','utf8').split('id="pad"')[1];
+  assert.deepEqual([...html.matchAll(/data-c="([^"]+)"/g)].map(m=>m[1]),['click','right']);
+  const {button, requests} = setup();
+  button.onclick(); button.dataset.c='right'; button.onclick();
+  await tick();
+  assert.deepEqual(requests,['click','right']);
+});
+test('second quick tap completes double click', async () => {
+  const {pad,requests} = setup();
+  tap(pad); tap(pad); await tick();
+  assert.deepEqual(requests,['click','secondClick']);
+});
+test('drag ends on release or cancellation', async () => {
+  for (const end of ['onpointerup','onpointercancel','onlostpointercapture']) {
+    const {pad,requests} = setup();
+    tap(pad); await tick();
+    pad.onpointerdown(touch(10)); pad.onpointermove(touch(24)); await tick();
+    pad[end](touch(24)); await tick();
+    assert.equal(requests[1],'dragStart');
+    assert.equal(requests.at(-1),'dragEnd');
+    if (end === 'onpointerup') assert.equal(requests[2],'drag');
+  }
+});
+test('two axes scroll with no stray movement after finger lifts', () => {
+  const {pad,requests,bodies} = setup();
+  pad.onpointerdown(finger(1,10)); pad.onpointerdown(finger(2,70));
+  pad.onpointermove(finger(1,18,14)); pad.onpointermove(finger(2,78,14));
+  pad.onpointerup(finger(1,18,14)); pad.onpointerup(finger(2,120,14));
+  assert.deepEqual(requests,['scroll']);
+  assert.deepEqual([bodies[0].x,bodies[0].y],[12,21]);
+});
+test('pinch locks zoom without scroll', () => {
+  for (const direction of [1,-1]) {
+    const {pad,requests} = setup();
+    pad.onpointerdown(touch(30)); pad.onpointerdown(touch(100,2));
+    pad.onpointermove(touch(30-direction*18)); pad.onpointermove(touch(100+direction*18,2));
+    pad.onpointerup(touch(30-direction*18)); pad.onpointerup(touch(100+direction*18,2));
+    assert.deepEqual(requests,[direction>0?'zoomIn':'zoomOut']);
+  }
+});
+test('one desktop switch per swipe', () => {
+  const {pad,requests} = setup();
+  for (let i=1;i<=3;i++) pad.onpointerdown(touch(100+i*10,i));
+  for (let i=1;i<=3;i++) pad.onpointermove(touch(20+i*10,i));
+  for (let i=1;i<=3;i++) pad.onpointerup(touch(20+i*10,i));
+  assert.deepEqual(requests,['spaceRight']);
+});
+test('speed slider adjusts cursor delta', () => {
+  const {get,pad,bodies} = setup();
+  get('speed').value='1.5'; get('speed').oninput();
+  pad.onpointerdown(touch(0)); pad.onpointerup(touch(20));
+  assert.equal(bodies[0].x,60);
+});
+test('fast parallel horizontal motion is not a pinch', () => {
+  const {pad,requests} = setup();
+  pad.onpointerdown(touch(10)); pad.onpointerdown(touch(90,2));
+  pad.onpointermove(touch(45)); pad.onpointermove(touch(125,2));
+  pad.onpointerup(touch(45)); pad.onpointerup(touch(125,2));
+  assert.deepEqual(requests,['scroll']);
+});
+test('three fingers switch desktops horizontally and show windows vertically', () => {
+  for (const [x,y,cmd] of [[-45,0,'spaceRight'],[45,0,'spaceLeft'],[0,-45,'mission'],[0,45,'windows'],[15,10,null],[45,45,null]]) {
+    const {pad,requests} = setup();
+    for(let i=1;i<=3;i++) pad.onpointerdown(finger(i,40*i,70));
+    for(let i=1;i<=3;i++) pad.onpointermove(finger(i,40*i+x,70+y));
+    for(let i=1;i<=3;i++) pad.onpointerup(finger(i,40*i+x,70+y));
+    assert.deepEqual(requests,cmd ? [cmd] : []);
+  }
+});
+test('keyboard mirrors Unicode immediately without duplicate delivery', async () => {
+  const {get,bodies} = setup();
+  get('openKeys').onclick();
+  assert.equal(get('keyboard').hidden,false);
+  const text = 'Тест Hello 123! 🙂';
+  get('draft').value = text;
+  get('draft').oninput({});
+  get('draft').oninput({});
+  await tick();
+  assert.equal(bodies.length,1);
+  assert.equal(bodies[0].text,text);
+  assert.match(bodies[0].id,/^[a-f0-9]{24}$/);
+  assert.equal(get('draft').value,text);
+});
+test('modifiers only apply to the next key and reset when hidden', async () => {
+  const {get,bodies,document,listeners} = setup();
+  const press = dataset => get('keypad').onclick({target:{closest:()=>({dataset,setAttribute(){}})}});
+  get('openKeys').onclick();
+  press({mod:'1'}); press({mod:'8'}); press({key:'z'}); press({key:'return'});
+  await tick();
+  assert.deepEqual(bodies.map(b=>b.mods),[9,0]);
+  press({mod:'2'});
+  document.hidden=true; listeners.visibilitychange();
+  assert.equal(get('keyboard').hidden,true);
+  document.hidden=false; get('openKeys').onclick(); press({key:'left'});
+  assert.equal(bodies[2].mods,0);
+  get('closeKeys').onclick();
+  assert.equal(get('remote').hidden,false);
+});
+test('live input respects IME, repeated letters, deletion and Enter', async () => {
+  const {get,bodies} = setup();
+  get('openKeys').onclick();
+  const field = get('draft');
+  field.oncompositionstart();
+  field.value += 'я';
+  field.oninput({isComposing:true});
+  assert.equal(bodies.length,0);
+  field.oncompositionend();
+  field.oninput({});
+  for (const c of ['я',' ','🙂']) { field.value += c; field.oninput({}); }
+  field.value = 'яя '; field.oninput({});
+  field.value += '\n'; field.oninput({});
+  await tick();
+  assert.equal(bodies.map(b=>b.text||'').join(''),'яя 🙂');
+  assert.deepEqual(bodies.slice(-2).map(b=>b.key),['backspace','return']);
+});
+test('Cmd Shift P from iOS keyboard applies only once', async () => {
+  const {get,bodies} = setup();
+  get('openKeys').onclick();
+  for (const mod of ['8','1']) get('keypad').onclick({target:{closest:()=>({dataset:{mod},setAttribute(){}})}});
+  for (const c of ['P','p']) { get('draft').value += c; get('draft').oninput({}); }
+  await tick();
+  assert.equal(bodies[0].key,'p');
+  assert.equal(bodies[0].mods,9);
+  assert.equal(bodies[1].text,'p');
+});
+test('editing the middle of the mirror sends only the change', async () => {
+  const {get,bodies} = setup();
+  get('openKeys').onclick();
+  const field = get('draft');
+  field.value = 'мир'; field.selectionStart=3; field.oninput({});
+  await tick();
+  field.value = 'мор'; field.selectionStart=2; field.oninput({});
+  await tick();
+  assert.deepEqual(bodies.map(b=>b.text||b.key),['мир','left','backspace','о']);
+  assert.equal(field.value,'мор');
+});
+test('keyboard row precedes pad, no manual submit or mode switch', () => {
+  const html = fs.readFileSync('index.html','utf8');
+  assert.match(html, /class="screen">.*data-c="full".*data-c="esc">Esc<.*id="openKeys".*<\/div>/);
+  assert.ok(html.indexOf('id="openKeys"') < html.indexOf('id="pad"'));
+  assert.doesNotMatch(html, /id="live"|sendText|Отправить/);
+});
+test('external trackpad scroll batches and keeps both axes', () => {
+  const {listeners,bodies}=setup();
+  let stopped=0;
+  for(let i=0;i<2;i++) listeners.wheel({deltaX:3,deltaY:-12,deltaMode:0,preventDefault(){stopped++;}});
+  listeners.frame();
+  assert.equal(stopped,2);
+  assert.deepEqual(bodies.map(b=>[b.cmd,b.x,b.y]),[['scroll',-6,24]]);
+});
+test('secondary mouse click cannot produce a left tap', () => {
+  const {pad,requests}=setup();
+  const event={...touch(10),pointerType:'mouse',button:2,preventDefault(){}};
+  pad.onpointerdown(event); pad.onpointerup(event);
+  assert.deepEqual(requests,['right']);
+});
+test('resizing the iPad window during a drag releases the mouse', async () => {
+  const {pad,requests,listeners}=setup();
+  tap(pad); await tick();
+  pad.onpointerdown(touch(10)); pad.onpointermove(touch(42)); await tick();
+  listeners.resize(); pad.onpointerup(touch(42)); await tick();
+  assert.deepEqual(requests,['click','dragStart','dragEnd']);
+});
+test('PIN caret follows digits, paste and erase; unchanged digits keep their glyph', () => {
+  const {get} = setup();
+  const pin = get('pin'), slots = get('digits').children;
+  const position = () => slots.findIndex(slot => slot.dataset.current === 'true');
+  pin.onfocus();
+  assert.equal(position(),0);
+  pin.value = '2'; pin.oninput();
+  const first = slots[0].glyph;
+  pin.value = '2a3'; pin.oninput();
+  assert.equal(position(),2);
+  assert.equal(slots[0].glyph,first);
+  pin.value = '2'; pin.oninput();
+  assert.equal(position(),1);
+  pin.onpaste({preventDefault(){},clipboardData:{getData:()=> '12 34-56'}});
+  assert.equal(position(),-1);
+  assert.equal(slots.map(s=>s.textContent).join(''),'123456');
+});
+test('successful pairing displays the host name and clears all PIN glyphs',async () => {
+  const {get} = setup();
+  get('pin').value='123456'; get('pin').oninput();
+  await get('pair').onsubmit({preventDefault(){}});
+  assert.equal(get('linkState').textContent,'Тестовый Mac');
+  assert.equal(get('deviceName').textContent,'Тестовый Mac');
+  assert.equal(get('pin').value,'');
+  assert.ok(get('digits').children.every(s=>!s.textContent));
+});
+test('Fn applies once and combines with Shift',async () => {
+  const {get,bodies}=setup();
+  get('openKeys').onclick();
+  const press = dataset => get('keypad').onclick({target:{closest:()=>({dataset,setAttribute(){}})}});
+  press({mod:'16'}); press({mod:'1'}); press({key:'left'}); press({key:'right'});
+  await tick();
+  assert.deepEqual(bodies.map(b=>b.mods),[17,0]);
+});
+test('typing or pasting six digits submits exactly once without a button', async () => {
+  for (const paste of [true,false]) {
+    const {get,bodies}=setup(false);
+    const pin=get('pin');
+    if (paste) pin.onpaste({preventDefault(){},clipboardData:{getData:()=> '12 34 56'}});
+    else for(const n of '123456') { pin.value += n; pin.oninput(); }
+    assert.equal(bodies.length,0);
+    await new Promise(resolve=>setTimeout(resolve,300));
+    assert.deepEqual(bodies,[{pin:'123456'}]);
+    assert.equal(get('remote').hidden,false);
+  }
+});
+test('deleting the last digit cancels automatic pairing', async () => {
+  const {get,bodies}=setup(false);
+  get('pin').value='123456'; get('pin').oninput();
+  get('pin').value='12345'; get('pin').oninput();
+  await new Promise(resolve=>setTimeout(resolve,300));
+  assert.equal(bodies.length,0);
+});
+
+test('language defaults to Russian and switches pairing instructions', () => {
+  const {document,get} = setup(false);
+  assert.equal(document.documentElement.lang, 'ru');
+  for (const lang of ['en','ru']) {
+    get('language').value = lang;
+    get('language').onchange();
+    assert.equal(document.documentElement.lang, lang);
+    assert.match(get('prompt').textContent, lang === 'en' ? /Enter/ : /Введите/);
+  }
+});
+
+test('PIN follows the visible Safari viewport when the keyboard opens', () => {
+  const events = {};
+  const view = {height:410,offsetTop:10,addEventListener(type,fn){events[type]=fn;}};
+  const {get} = setup(false,view);
+  const login = get('login');
+  login.style.setProperty = (key,value) => {login.style[key]=value;};
+  get('pin').onfocus();
+  assert.equal(login.dataset.compact,'regular');
+  view.height = 160;
+  events.resize();
+  assert.equal(login.dataset.compact,'small');
+  assert.equal(login.style['--visible-height'],'160px');
+  view.offsetTop = 90;
+  events.scroll();
+  assert.equal(login.style['--visible-top'],'90px');
+  get('pin').onblur();
+  events.resize();
+  assert.equal(login.dataset.compact,undefined);
+});
+
+test('network loss discards queued clicks and reconnect checks the session', async () => {
+  const {button,listeners,requests,get} = setup();
+  button.onclick();
+  button.onclick();
+  listeners.offline();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests,['click']);
+  assert.equal(get('linkState').dataset.ok,'false');
+  await listeners.online();
+  assert.equal(get('linkState').dataset.ok,'true');
+  assert.deepEqual(requests.filter(Boolean),['click']);
+});
+
+test('page uses local scripts and styles without inline handlers', () => {
+  const html = fs.readFileSync('index.html','utf8');
+  assert.match(html, /<script src="\/remote.js"><\/script>/);
+  assert.doesNotMatch(html, /<script>|<style>|\s(?:style|on\w+)=/i);
+});

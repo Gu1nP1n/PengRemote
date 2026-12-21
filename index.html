@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121315">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PengRemote">
+<title>PengRemote</title>
+<link rel="manifest" href="/app.webmanifest">
+<link rel="apple-touch-icon" sizes="152x152" href="/apple-touch-icon-152x152.png">
+<link rel="apple-touch-icon" sizes="167x167" href="/apple-touch-icon-167x167.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="icon" href="/favicon.ico">
+<link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16.png">
+<link rel="icon" type="image/png" sizes="48x48" href="/assets/favicon-48.png">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+<link rel="stylesheet" href="/remote.css">
+</head><body><main>
+<div id="status" role="status"></div>
+<section id="login" hidden>
+<div class="pairing">
+<div class="portrait"><img src="/assets/penguin.svg" alt=""><i></i><i></i><i></i></div>
+<h1>PengRemote</h1>
+<p id="prompt">Введите шестизначный PIN<br>из PengRemote на Mac</p>
+<form id="pair">
+<div id="pinField" class="pin-field">
+  <input id="pin" aria-label="Шестизначный PIN с Mac" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required enterkeyhint="go" autocomplete="one-time-code" spellcheck="false">
+  <div id="digits" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+</div>
+<button class="primary" id="connect" type="submit">Подключиться <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></form>
+</div></section>
+<section id="remote" hidden>
+<header class="brand"><img src="/assets/penguin.svg" alt=""><div><h1>PengRemote</h1><span id="linkState">Проверка связи</span></div>
+<button id="settings" aria-label="Настройки и жесты"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h8m5 0h3M4 17h3m5 0h8"/><circle cx="14.5" cy="7" r="2.5"/><circle cx="9.5" cy="17" r="2.5"/></svg></button></header>
+<div class="media">
+<div class="transport"><button data-c="back" aria-label="Назад"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke-width="1" d="M11 5v14l-9-7zM22 5v14l-9-7z"/></svg></button><button data-c="play" aria-label="Пуск или пауза"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke-width="1.6" d="M3 4.7v14.6L13 12z"/><path stroke-width="3.3" d="M16.5 5.7v12.6M22 5.7v12.6"/></svg></button><button data-c="forward" aria-label="Вперёд"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke-width="1" d="M11 5v14l-9-7zM22 5v14l-9-7z"/></svg></button></div>
+<div class="volume"><button data-c="down" aria-label="Тише"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h3l5-4v14l-5-4H4zM16 12h6"/></svg></button><button data-c="mute" aria-label="Без звука"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></svg></button><button data-c="up" aria-label="Громче"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h3l5-4v14l-5-4H4zM16 12h6m-3-3v6"/></svg></button></div>
+<div class="screen"><button data-c="full" aria-label="На весь экран"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button><button data-c="esc">Esc</button><button id="openKeys" aria-label="Клавиатура" aria-controls="keyboard"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M5 9h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M5 12h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M8 15h8"/></svg></button></div></div>
+<div class="pointer">
+<div id="pad" aria-label="Тачпад">
+<div class="cross"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke-width="1" d="M4 3l16.5 9-7.5 1.5L9 20Z"/></svg>Тачпад</div>
+<div id="trace"></div></div>
+<div class="mouse"><button data-c="click" aria-label="Левая"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M5 11h14M12 2v9"/><path fill="currentColor" stroke="none" d="M5 11V9q0-7 7-7v9Z"/></svg>Левая</button><button data-c="right" aria-label="Правая"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M5 11h14M12 2v9"/><path fill="currentColor" stroke="none" d="M19 11V9q0-7-7-7v9Z"/></svg>Правая</button></div>
+</div>
+</section>
+<dialog id="prefs"><header><h2>Настройки</h2><button id="done">Готово</button></header>
+<p id="deviceName" dir="auto"></p>
+<label for="language">Язык<select id="language"><option value="ru">Русский</option><option value="en">English</option></select></label>
+<label for="speed">Скорость курсора <output id="factor" for="speed">1×</output></label>
+<input id="speed" type="range" min="0.5" max="3" step="0.25" value="1">
+<h3>Жесты</h3>
+<dl><dt>Один палец</dt><dd>Тап для клика. Двойной тап с удержанием для перетаскивания.</dd>
+<dt>Два пальца</dt><dd>Тап для правого клика. Ведите для прокрутки, разводите для увеличения.</dd>
+<dt>Три пальца</dt><dd>Влево и вправо для смены рабочих столов. Вверх для обзора окон, вниз для окон приложения.</dd></dl>
+<p>В Safari откройте «Поделиться» → «На экран Домой».</p>
+<button id="logout">Отключиться от Mac</button><small>PengRemote 1.0.0</small></dialog>
+<section id="keyboard" hidden>
+<header><h2>Клавиатура</h2><button id="closeKeys">К пульту</button></header>
+<textarea id="draft" rows="3" aria-label="Текст на Mac" placeholder="Печатайте здесь" enterkeyhint="enter" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+<p>Ввод сразу в активное окно Mac. Не вводите пароли.</p>
+<div id="keypad">
+<div class="keys modifiers">
+<button data-mod="16" aria-pressed="false">Fn</button>
+<button data-mod="1" aria-pressed="false">⇧ Shift</button>
+<button data-mod="2" aria-pressed="false">⌃ Ctrl</button>
+<button data-mod="4" aria-pressed="false">⌥ Opt</button>
+<button data-mod="8" aria-pressed="false">⌘ Cmd</button>
+</div>
+<div class="keys">
+<button data-key="escape">Esc</button>
+<button data-key="tab">Tab</button>
+<button data-key="backspace">⌫</button>
+<button data-key="delete">Del</button>
+<button data-key="left">←</button>
+<button data-key="up">↑</button>
+<button data-key="down">↓</button>
+<button data-key="right">→</button>
+<button data-key="space" class="wide">Пробел</button>
+<button data-key="return" class="wide">Enter ↵</button>
+</div>
+<details id="letters"><summary>Буквы, цифры и знаки</summary><div class="keys letters">
+<button data-key="q">Q</button>
+<button data-key="w">W</button>
+<button data-key="e">E</button>
+<button data-key="r">R</button>
+<button data-key="t">T</button>
+<button data-key="y">Y</button>
+<button data-key="u">U</button>
+<button data-key="i">I</button>
+<button data-key="o">O</button>
+<button data-key="p">P</button>
+<button data-key="a">A</button>
+<button data-key="s">S</button>
+<button data-key="d">D</button>
+<button data-key="f">F</button>
+<button data-key="g">G</button>
+<button data-key="h">H</button>
+<button data-key="j">J</button>
+<button data-key="k">K</button>
+<button data-key="l">L</button>
+<button data-key="z">Z</button>
+<button data-key="x">X</button>
+<button data-key="c">C</button>
+<button data-key="v">V</button>
+<button data-key="b">B</button>
+<button data-key="n">N</button>
+<button data-key="m">M</button>
+<button data-key="1">1</button>
+<button data-key="2">2</button>
+<button data-key="3">3</button>
+<button data-key="4">4</button>
+<button data-key="5">5</button>
+<button data-key="6">6</button>
+<button data-key="7">7</button>
+<button data-key="8">8</button>
+<button data-key="9">9</button>
+<button data-key="0">0</button>
+<button data-key="minus">-</button>
+<button data-key="equal">=</button>
+<button data-key="lbracket">[</button>
+<button data-key="rbracket">]</button>
+<button data-key="backslash">\</button>
+<button data-key="semicolon">;</button>
+<button data-key="quote">&#x27;</button>
+<button data-key="comma">,</button>
+<button data-key="period">.</button>
+<button data-key="slash">/</button>
+<button data-key="grave">`</button>
+</div></details><div class="keys">
+<button data-key="home">Home</button>
+<button data-key="end">End</button>
+<button data-key="pageUp">PgUp</button>
+<button data-key="pageDown">PgDn</button>
+</div>
+<details><summary>F1–F12</summary><div class="keys">
+<button data-key="F1">F1</button>
+<button data-key="F2">F2</button>
+<button data-key="F3">F3</button>
+<button data-key="F4">F4</button>
+<button data-key="F5">F5</button>
+<button data-key="F6">F6</button>
+<button data-key="F7">F7</button>
+<button data-key="F8">F8</button>
+<button data-key="F9">F9</button>
+<button data-key="F10">F10</button>
+<button data-key="F11">F11</button>
+<button data-key="F12">F12</button>
+</div>
+</details></div></section></main><script src="/remote.js"></script></body></html>

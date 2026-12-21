@@ -1,0 +1,102 @@
+<p align="center"><img src="assets/icon.png" width="104" height="104" alt="PengRemote"></p>
+
+# PengRemote
+
+**[Download for Apple Silicon](https://github.com/Gu1nP1n/PengRemote/releases/latest)** · macOS 13+ · SwiftUI
+
+[Русский](README.md) · English
+
+Control your Mac from Safari on iPhone or iPad over your local network. The macOS menu bar app serves the remote directly from your Mac.
+
+## Contents
+
+- [Features](#features)
+- [Technology and requirements](#technology-and-requirements)
+- [Getting started](#getting-started)
+- [Project structure](#project-structure)
+- [Building from source](#building-from-source)
+- [Access and sessions](#access-and-sessions)
+- [Testing](#testing)
+- [License](#license)
+- [Author](#author)
+
+## Features
+
+- The panel opens when you launch or reopen the app. Devices (Устройства) shows valid sessions with device type, IP address and last request time. Click Отключить to revoke a single session.
+- Control playback, volume and full-screen mode.
+- Move the pointer, left-click, right-click or double-tap and hold to drag.
+- Scroll and zoom with two fingers. Swipe with three to switch desktops or view windows.
+- Type directly into the active window. Use shortcuts and Fn combinations such as Fn + ⌫ for forward delete.
+- Adjust pointer speed and choose English or Russian in remote settings. Russian is the default. Your browser remembers the choice for the current address.
+
+## Technology and requirements
+
+Requires macOS 13 or later, Safari on iPhone or iPad and a shared IPv4 network. SwiftUI powers the menu bar interface, Network.framework serves the remote, and Core Graphics handles input. The browser client uses HTML, CSS and JavaScript.
+
+## Getting started
+
+[Build from source](#building-from-source) or extract the Apple Silicon build and move PengRemote.app to Applications. The ad hoc signature does not verify the developer’s identity. The build is not notarized by Apple. If macOS blocks the downloaded app, build from source. You may need to grant Accessibility access again after updating.
+
+1. Open `PengRemote.app`. If prompted, click «Открыть настройки доступа» and enable PengRemote under Accessibility. The app relaunches automatically after you grant access.
+2. Allow local network access when prompted. If several networks appear, select your home network and click «Запустить пульт» (Start remote).
+3. Scan the QR code or open the displayed address in Safari. Type or paste the PIN from your Mac. Pairing starts automatically after the sixth digit.
+4. Tap the sliders icon, then choose «Язык» → English. To save the remote, choose Share → Add to Home Screen in Safari.
+
+## Project structure
+
+Native build and test files.
+
+| Path | Purpose |
+|---|---|
+| `Build.command` | Bundle creation and local signing |
+| `macOS/PengRemote.swift` | Menu, QR code and permissions |
+| `macOS/Server.swift` | Network interfaces and HTTP |
+| `macOS/Remote.swift` | Sessions and command validation |
+| `macOS/InputEvents.swift` | Mouse, keyboard and media events |
+| `macOS/Info.plist` | App metadata |
+| `index.html` | Remote layout |
+| `remote.js` | Controls, gestures, sessions and translations |
+| `remote.css` | Responsive styles |
+| `assets/favicon.ico`, `assets/favicon-*.png` | Tab, bookmark and web app icons |
+| `app.webmanifest` | Web app metadata |
+| `assets/penguin.svg`, `assets/icon.png`, `assets/apple-touch-icon.png`, `assets/touch-*.png` | Logo and device icons |
+| `tests/NativeTests.swift` | Swift integration tests |
+| `tests/test_pad.js` | Browser client tests |
+
+## Building from source
+
+Install Command Line Tools with `xcode-select --install` if needed. Quit PengRemote and run these commands from the project root.
+
+```sh
+./Build.command
+open PengRemote.app
+```
+
+The script targets the current Mac architecture, bundles web assets and verifies the ad hoc signature. The previous build is saved under `.build/package.*/previous.app`. After editing web assets, rebuild and refresh Safari.
+
+## Access and sessions
+
+Use a trusted network. HTTP carries the PIN, session data and input without encryption. Avoid typing passwords and never expose port 8765 to the internet. The QR code contains only the address. Disabling the PIN allows any device on the subnet to control your Mac.
+
+Sessions have no time limit. A ninth login evicts the oldest session. Choose Disconnect from Mac to sign out on one device. To revoke all sessions, click «Новый PIN» (New PIN), toggle PIN protection or stop the server.
+
+## Testing
+
+Run from the project root. Browser client tests require Node.js. Swift tests use loopback and simulate input.
+
+```sh
+mkdir -p .build
+swiftc macOS/InputEvents.swift macOS/Remote.swift macOS/Server.swift tests/NativeTests.swift -o .build/test-native
+.build/test-native
+node --test tests/test_pad.js
+```
+
+## License
+
+PengRemote is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, modify and distribute the software for noncommercial purposes under its terms. Contact [Gu1nP1n](https://github.com/Gu1nP1n) for separate commercial permission.
+
+Required Notice: Copyright 2026 Gu1nP1n
+
+## Author
+
+[Gu1nP1n](https://github.com/Gu1nP1n)

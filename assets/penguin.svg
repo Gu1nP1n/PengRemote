@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<defs>
+ <linearGradient id="hood" x2=".28" y2="1"><stop stop-color="#414851"/><stop offset="1" stop-color="#101215"/></linearGradient>
+ <linearGradient id="shell" x2=".5" y2="1"><stop stop-color="#ffe3a3"/><stop offset="1" stop-color="#ffaa2e"/></linearGradient>
+ <linearGradient id="chest" x2=".1" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#e1e4e6"/></linearGradient>
+</defs>
+<path d="M22 67C22 -4 106 -4 106 67" fill="none" stroke="#17191c" stroke-width="16"/>
+<path d="M22 67C22 -4 106 -4 106 67" fill="none" stroke="url(#shell)" stroke-width="10"/>
+<path d="M20 75C20 8 108 8 108 75L113 110Q65 130 15 110Z" fill="url(#hood)"/>
+<path d="M31 78C28 46 52 41 64 57C76 41 100 46 97 78C97 98 88 93 98 113Q64 126 30 113C40 93 31 98 31 78" fill="url(#chest)"/>
+<g fill="#191c20"><ellipse cx="46" cy="73" rx="5.6" ry="7.5"/><ellipse cx="82" cy="73" rx="5.6" ry="7.5"/></g>
+<g fill="white"><circle cx="47.5" cy="70" r="2"/><circle cx="83.5" cy="70" r="2"/></g>
+<path d="M54 83Q64 74 74 83Q64 98 54 83" fill="#ed8739"/>
+<path d="M54 83Q64 74 74 83Q64 87 54 83" fill="#ffbf52"/>
+<path d="M22 62q-12-3-12 14t13 17q6-1 6-7V68q0-6-7-6M106 62q12-3 12 14t-13 17q-6-1-6-7V68q0-6 7-6" fill="url(#shell)" stroke="#17191c" stroke-width="3"/>
+<path d="M83 106l-6-11q-2-5 3-7l19-7q4-1 6 4l8 21-16 7Z" fill="#ffb545" stroke="#17191c" stroke-width="3"/>
+<circle cx="87" cy="95" r="3.6" fill="#282521"/>
+<path d="M95 112q-11-8-4-13t19-2l3 13-16 5Z" fill="#25292e"/>
+</svg>
