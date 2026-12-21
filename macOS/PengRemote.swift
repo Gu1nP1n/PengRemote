@@ -233,7 +233,7 @@ struct RemotePanel: View {
                     }
                 }
                 Spacer()
-                Text("1.0.0").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text("1.0.1").font(.caption.monospaced()).foregroundStyle(.secondary)
             }
             if model.choices.count > 1 {
                 Picker("Сеть",selection:$model.selected) {

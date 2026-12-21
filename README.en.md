@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/icon.png" width="104" height="104" alt="PengRemote"></p>
+<p align="center"><img src="assets/mac-icon.png" width="128" height="128" alt="PengRemote"></p>
 
 # PengRemote
 
@@ -35,7 +35,20 @@ Requires macOS 13 or later, Safari on iPhone or iPad and a shared IPv4 network. 
 
 ## Getting started
 
-[Build from source](#building-from-source) or open the [Apple Silicon DMG](https://github.com/Gu1nP1n/PengRemote/releases/download/v1.0.0/PengRemote-1.0.0-macOS-arm64.dmg), drag PengRemote to Applications and eject the image. The ad hoc signature does not verify the developer’s identity. The build is not notarized by Apple. If macOS blocks the downloaded app, build from source. You may need to grant Accessibility access again after updating.
+[Build from source](#building-from-source) or open the [Apple Silicon DMG](https://github.com/Gu1nP1n/PengRemote/releases/download/v1.0.1/PengRemote-1.0.1-macOS-arm64.dmg), drag PengRemote to Applications and eject the image.
+
+### If macOS blocks the first launch
+
+This build is signed locally and has not been notarized by Apple. If macOS says Apple could not verify the app, proceed only if you trust the source and the file.
+
+1. Click **Done** in the warning.
+2. Go to **System Settings → Privacy & Security** and scroll to **Security**.
+3. Click **Open Anyway** next to PengRemote and confirm. If the button is missing, try opening the app from Applications again. The option lasts about an hour.
+
+This exception applies only to PengRemote. If macOS reports malware or a damaged file, do not open it. [Apple’s guide](https://support.apple.com/guide/mac-help/mh40616/mac).
+
+### Pair your remote
+
 
 1. Open `PengRemote.app`. If prompted, click «Открыть настройки доступа» and enable PengRemote under Accessibility. The app relaunches automatically after you grant access.
 2. Allow local network access when prompted. If several networks appear, select your home network and click «Запустить пульт» (Start remote).
@@ -48,6 +61,7 @@ Native build and test files.
 
 | Path | Purpose |
 |---|---|
+| `scripts/AppIcon.swift` | Generate the rounded macOS app icon |
 | `Build.command` | Bundle creation and local signing |
 | `macOS/PengRemote.swift` | Menu, QR code and permissions |
 | `macOS/Server.swift` | Network interfaces and HTTP |
@@ -59,7 +73,7 @@ Native build and test files.
 | `remote.css` | Responsive styles |
 | `assets/favicon.ico`, `assets/favicon-*.png` | Tab, bookmark and web app icons |
 | `app.webmanifest` | Web app metadata |
-| `assets/penguin.svg`, `assets/icon.png`, `assets/apple-touch-icon.png`, `assets/touch-*.png` | Logo and device icons |
+| `assets/mac-icon.png`, `assets/penguin.svg`, `assets/icon.png`, `assets/apple-touch-icon.png`, `assets/touch-*.png` | Logo and device icons |
 | `tests/NativeTests.swift` | Swift integration tests |
 | `tests/test_pad.js` | Browser client tests |
 
