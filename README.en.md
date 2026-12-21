@@ -35,7 +35,7 @@ Requires macOS 13 or later, Safari on iPhone or iPad and a shared IPv4 network. 
 
 ## Getting started
 
-[Build from source](#building-from-source) or extract the Apple Silicon build and move PengRemote.app to Applications. The ad hoc signature does not verify the developer’s identity. The build is not notarized by Apple. If macOS blocks the downloaded app, build from source. You may need to grant Accessibility access again after updating.
+[Build from source](#building-from-source) or open the [Apple Silicon DMG](https://github.com/Gu1nP1n/PengRemote/releases/download/v1.0.0/PengRemote-1.0.0-macOS-arm64.dmg), drag PengRemote to Applications and eject the image. The ad hoc signature does not verify the developer’s identity. The build is not notarized by Apple. If macOS blocks the downloaded app, build from source. You may need to grant Accessibility access again after updating.
 
 1. Open `PengRemote.app`. If prompted, click «Открыть настройки доступа» and enable PengRemote under Accessibility. The app relaunches automatically after you grant access.
 2. Allow local network access when prompted. If several networks appear, select your home network and click «Запустить пульт» (Start remote).
