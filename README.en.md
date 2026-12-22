@@ -39,7 +39,7 @@ Requires macOS 13 or later, Safari on iPhone or iPad and a shared IPv4 network. 
 
 ### If macOS blocks the first launch
 
-This build is signed locally and has not been notarized by Apple. If macOS says Apple could not verify the app, proceed only if you trust the source and the file.
+The app is signed with the author’s own certificate and has not been notarized by Apple. If macOS says Apple could not verify the app, proceed only if you trust the source and the file.
 
 1. Click **Done** in the warning.
 2. Go to **System Settings → Privacy & Security** and scroll to **Security**.
@@ -51,7 +51,7 @@ This exception applies only to PengRemote. If macOS reports malware or a damaged
 
 The Mac app starts in Russian. To switch it, click the gear and choose English. The steps below use the English labels.
 
-1. Open `PengRemote.app`. Click **Request Access** and choose Open System Settings in the macOS prompt. Enable PengRemote under Accessibility. The app relaunches automatically. If you dismissed the prompt, click **Request Access** again. Grant access again after an update. You do not need to remove the old entry, the button does it for you.
+1. Open `PengRemote.app`. Click **Request Access** and choose Open System Settings in the macOS prompt. Enable PengRemote under Accessibility. The app relaunches automatically. If you dismissed the prompt, click **Request Access** again. Grant access again when moving from version 1.0.1. You do not need to remove the old entry, the button does it for you.
 2. Allow local network access when prompted. If several networks appear, select your home network and click **Start Remote**.
 3. Scan the QR code or open the displayed address in Safari. Type or paste the PIN from your Mac. Pairing starts automatically after the sixth digit.
 4. Tap the sliders icon, then choose «Язык» → English. To save the remote, choose Share → Add to Home Screen in Safari.
@@ -81,7 +81,7 @@ Native build and test files.
 | Path | Purpose |
 |---|---|
 | `scripts/AppIcon.swift` | Generate the rounded macOS app icon |
-| `Build.command` | Bundle creation and local signing |
+| `Build.command` | Bundle creation and signing |
 | `macOS/PengRemote.swift` | Menu, QR code and permissions |
 | `macOS/Bonjour.swift` | Local name registration |
 | `macOS/Preferences.swift` | Mac settings and login item management |
@@ -109,7 +109,7 @@ Install Command Line Tools with `xcode-select --install` if needed. Quit PengRem
 open PengRemote.app
 ```
 
-The script targets the current Mac architecture, bundles web assets and verifies the ad hoc signature. After verification, the new bundle replaces PengRemote.app in the project root. Temporary build files are removed automatically. After editing web assets, rebuild and refresh Safari.
+The script targets the current Mac architecture, bundles web assets, signs the app and verifies the signature. Without the author’s certificate in your keychain it falls back to an ad hoc signature. macOS then treats every build as a new app and you need to grant access again. Set `PENG_SIGN_IDENTITY` to use your own code signing certificate. After verification, the new bundle replaces PengRemote.app in the project root. Temporary build files are removed automatically. After editing web assets, rebuild and refresh Safari.
 
 ## Access and sessions
 

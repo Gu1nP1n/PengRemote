@@ -17,7 +17,13 @@ cp assets/{favicon.ico,favicon-16.png,favicon-32.png,favicon-48.png,favicon-192.
 swift scripts/AppIcon.swift assets/icon.png "$icons"
 iconutil -c icns "$icons" -o "$res/PengRemote.icns"
 swiftc -O -target "$(uname -m)-apple-macosx13.0" macOS/*.swift -o "$app/Contents/MacOS/PengRemote"
-codesign --force --sign - "$app"
+# A constant certificate lets macOS recognize every build as the same app and keep its permissions.
+identity="${PENG_SIGN_IDENTITY:-PengRemote Signing (Gu1nP1n)}"
+if ! security find-certificate -c "$identity" >/dev/null 2>&1; then
+    echo "Сертификат «$identity» не найден. Подпись будет локальной, после каждой сборки доступ нужно выдавать заново." >&2
+    identity="-"
+fi
+codesign --force --sign "$identity" "$app"
 codesign --verify --strict "$app"
 # Swap complete bundles on the same volume. The old bundle is now in the
 # temporary directory, which the EXIT trap removes even on a failed build.
