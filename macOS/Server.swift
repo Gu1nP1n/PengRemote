@@ -39,6 +39,8 @@ struct LAN: Hashable {
 private final class Client {
     let connection: NWConnection
     var buffer = Data()
+    var socket: WebSocket?
+    var authority = ""
     var deadline = ProcessInfo.processInfo.systemUptime + 5
     init(_ connection: NWConnection) { self.connection = connection }
 }
@@ -162,8 +164,12 @@ final class Server {
         client.connection.receive(minimumIncompleteLength:1, maximumLength:16384) { [weak self,weak client] data,_,done,error in
             guard let self, let client, self.running, self.clients[ObjectIdentifier(client)] != nil else { return }
             guard error == nil, let data, !data.isEmpty else { self.close(client); return }
-            if client.buffer.isEmpty { client.deadline = ProcessInfo.processInfo.systemUptime + 5 }
+            if client.buffer.isEmpty && client.socket == nil { client.deadline = ProcessInfo.processInfo.systemUptime + 5 }
             client.buffer.append(data)
+            if client.socket != nil {
+                self.readSocket(client)
+                return
+            }
             // A TLS handshake cannot contain an HTTP request on this plaintext listener.
             // Close immediately instead of waiting for the HTTP header timeout.
             if client.buffer.starts(with: [0x16, 0x03]) {
@@ -172,18 +178,48 @@ final class Server {
             }
             guard client.buffer.count <= 16384 else { self.close(client); return }
             do {
-                let start = ProcessInfo.processInfo.systemUptime
-                if let reply = try self.parse(client.buffer, client.connection.endpoint) {
-                    self.send(reply,to:client,elapsed:ProcessInfo.processInfo.systemUptime - start,finish:done || reply.code >= 400)
+                if let reply = try self.parse(client.buffer, client) {
+                    if reply.code == 101 {
+                        client.buffer.removeAll()
+                        client.socket = WebSocket()
+                        self.writeSocket(reply.body,client)
+                        return
+                    }
+                    self.send(reply,to:client,finish:done || reply.code >= 400)
                 } else if done { self.close(client) }
                 else { self.receive(client) }
             } catch { self.send(Reply(400,"Некорректный запрос"),to:client,finish:true) }
         }
     }
 
+    private func readSocket(_ client: Client) {
+        guard running, clients[ObjectIdentifier(client)] != nil else { return }
+        guard client.authority == host || client.authority == alias else { close(client); return }
+        do {
+            guard let message = try client.socket?.next(&client.buffer) else { receive(client); return }
+            switch message {
+            case .close: writeSocket(WebSocket.frame(Data(),opcode:8),client,finish:true)
+            case .ping(let data): writeSocket(WebSocket.frame(data,opcode:10),client)
+            case .text(let body):
+                let reply = remote.handle("/command",body)
+                let envelope = Data("[\(reply.code),0,".utf8) + reply.body + Data("]".utf8)
+                writeSocket(WebSocket.frame(envelope),client,finish:reply.code == 403 || reply.code == 429)
+            }
+        } catch { close(client) }
+    }
+
+    private func writeSocket(_ data: Data, _ client: Client, finish: Bool = false) {
+        client.connection.send(content:data,completion:.contentProcessed { [weak self,weak client] error in
+            guard let self, let client else { return }
+            if finish || error != nil { self.close(client); return }
+            client.deadline = ProcessInfo.processInfo.systemUptime + 60
+            self.readSocket(client)
+        })
+    }
+
     // One bounded HTTP/1.1 request at a time. No chunked transfers or pipelining.
     private enum Invalid: Error { case request }
-    private func parse(_ data: Data, _ endpoint: NWEndpoint) throws -> Reply? {
+    private func parse(_ data: Data, _ client: Client) throws -> Reply? {
         guard let marker = data.range(of:Data("\r\n\r\n".utf8)) else {
             if data.count > 12288 { throw Invalid.request }
             return nil
@@ -207,6 +243,12 @@ final class Server {
         let body = data[marker.upperBound...]
         if first[0] == "GET" || first[0] == "HEAD" {
             guard body.isEmpty, headers["content-length"] == nil || headers["content-length"] == "0" else { throw Invalid.request }
+            client.authority = headers["host"]?.lowercased() ?? ""
+            if path == "/ws" {
+                guard first[0] == "GET", headers["origin"] == "http://" + client.authority,
+                      let handshake = WebSocket.handshake(headers) else { return Reply(403,"Недопустимый источник") }
+                return Reply(101,"",handshake)
+            }
             return remote.handle(path,nil)
         }
         guard first[0] == "POST",
@@ -216,7 +258,7 @@ final class Server {
         guard let raw = headers["content-length"], raw.allSatisfy({$0.isNumber}),
               let length = Int(raw), (1...4095).contains(length), body.count <= length else { throw Invalid.request }
         if body.count < length { return nil }
-        guard case .hostPort(.ipv4(let ip),_) = endpoint else { throw Invalid.request }
+        guard case .hostPort(.ipv4(let ip),_) = client.connection.endpoint else { throw Invalid.request }
         let agent = headers["user-agent"] ?? ""
         let device: String
         if headers["x-peng-device"] == "iPad" || agent.contains("iPad") { device = "iPad" }
@@ -227,13 +269,13 @@ final class Server {
         return remote.handle(path,Data(body),device:device,address:ip.debugDescription)
     }
 
-    private func send(_ reply: Reply, to client: Client, elapsed: TimeInterval = 0, finish: Bool) {
+    private func send(_ reply: Reply, to client: Client, finish: Bool) {
+        let socketSource = client.authority.isEmpty ? "" : "ws://" + client.authority
         let cache = reply.mime.hasPrefix("image/") ? "private, max-age=86400" : "no-store"
         let headers = ["HTTP/1.1 \(reply.code) \(reply.code == 200 ? "OK" : "Error")",
-                       "X-Peng-Processing-Ms: \(Int(elapsed * 1000))",
                        "Content-Type: \(reply.mime)", "Content-Length: \(reply.body.count)",
                        "Cache-Control: " + cache, "X-Frame-Options: DENY", "X-Content-Type-Options: nosniff",
-                       "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                       "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' \(socketSource); manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
                        "Referrer-Policy: no-referrer", "Connection: \(finish ? "close" : "keep-alive")","",""]
         let headersOnly = client.buffer.starts(with: "HEAD ".utf8)
         client.buffer.removeAll(keepingCapacity:true)

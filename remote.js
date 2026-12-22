@@ -2,7 +2,8 @@ const $ = id => document.getElementById(id);
 let token = sessionStorage.getItem('token') || '';
 const movedFingers = new Set();
 const points = new Map(), pad = $('pad'), queue = [];
-let busy = false, generation = 0, speed = 1;
+let motionTimer, motionStart, lastMotion = -Infinity;
+let busy = 0, generation = 0, speed = 1;
 let mode = 'idle', start, last, started, previousTap, holdTimer, heartbeat;
 let dx = 0, dy = 0, motion = 'move', tapOK = false, second = false;
 function setSpeed(value) {
@@ -16,6 +17,8 @@ $('speed').oninput = () => {
   try { localStorage.setItem('speed', String(speed)); } catch {}
 };
 function clearGesture() {
+  clearTimeout(motionTimer);
+  motionTimer = motionStart = undefined;
   clearTimeout(holdTimer);
   clearInterval(heartbeat);
   mode = 'idle';
@@ -58,53 +61,74 @@ function show() {
   prime();
   if ($('prefs').open) $('prefs').close();
 }
+let socket, retryAt = 0;
+const pending = [];
+const isMotion = cmd => cmd === 'move' || cmd === 'scroll';
+function hasRoom(cmd) {
+  // Only consecutive motion frames may overlap. Clicks, drag and keys are barriers.
+  return busy === 0 || (busy < 3 && pending.length === busy && isMotion(cmd) &&
+    socket?.readyState === 1 && pending.every(r => r.motion));
+}
+function stopSocket(reason = new TypeError('Disconnected')) {
+  const old = socket;
+  socket = undefined;
+  old?.close();
+  for (const request of pending.splice(0)) request.reject(reason);
+}
+function connectSocket() {
+  if (!token || document.hidden || !window.WebSocket ||
+      socket || Date.now() < retryAt) return;
+  let ws;
+  try { ws = new window.WebSocket('ws://' + window.location.host + '/ws'); }
+  catch { retryAt = Date.now()+5000; return; }
+  socket = ws;
+  ws.onclose = ws.onerror = () => {
+    if (socket !== ws) return;
+    retryAt = Date.now()+5000;
+    stopSocket();
+  };
+  ws.onmessage = event => {
+    if (socket !== ws || !pending.length) return;
+    try {
+      const [status, , result] = JSON.parse(event.data);
+      pending.shift().resolve({status,result});
+    } catch { stopSocket(); }
+  };
+}
+function socketCommand(data, signal) {
+  // The server processes commands and returns replies in wire order.
+  return new Promise((resolve,reject) => {
+    pending.push({resolve,reject,motion:isMotion(data.cmd)});
+    signal.addEventListener('abort', () => stopSocket(signal.reason), {once:true});
+    try { socket.send(JSON.stringify(data)); } catch { stopSocket(); }
+  });
+}
 show();
+connectSocket();
 
 let activeCommand;
-let peak = 0, processing = 0, timeouts = 0;
-const scriptStarted = window.performance?.now();
-function timing() {
-  const nav = window.performance?.getEntriesByType('navigation')[0];
-  const resources = window.performance?.getEntriesByType('resource') || [];
-  const end = path => resources.find(entry => entry.name.endsWith(path))?.responseEnd;
-  const paint = window.performance?.getEntriesByName('first-contentful-paint')[0]?.startTime;
-  const standalone = window.navigator?.standalone || window.matchMedia?.('(display-mode: standalone)').matches;
-  const ms = language === 'ru' ? 'мс' : 'ms';
-  const labels = language === 'ru'
-    ? ['Поиск имени', 'Соединение', 'Ожидание ответа', 'До первого байта', 'Макс. отклик движения', 'Обработка на Mac', 'Тайм-ауты']
-    : ['DNS', 'Connection', 'Waiting for response', 'First byte', 'Peak motion latency', 'Mac processing', 'Timeouts'];
-  const values = [nav?.domainLookupEnd - nav?.domainLookupStart, nav?.connectEnd - nav?.connectStart,
-    nav?.responseStart - nav?.requestStart, nav?.responseStart, peak, processing, timeouts];
-  const extra = language === 'ru' ? ['Старт JS','Первое содержимое'] : ['JS start','First content'];
-  labels.push('HTML','CSS','JS',...extra);
-  values.push(nav?.responseEnd,end('/remote.css'),end('/remote.js'),scriptStarted,paint);
-  $('timing').textContent = (standalone ? 'Standalone' : 'Browser') + ' · ' + labels.map((label,i) => {
-    const value = values[i];
-    return label + ' ' + (Number.isFinite(value) ? Math.round(value) + (i !== 6 ? ' '+ms : '') : '—');
-  }).join(' · ');
-}
 async function api(path, data) {
   const controller = new AbortController();
   if (path === '/command') activeCommand = controller;
   const moving = path === '/command' && (data.cmd === 'move' || data.cmd === 'scroll');
-  const start = window.performance?.now();
+  if (path === '/command') connectSocket();
+  const transport = path === '/command' && socket?.readyState === 1 ? 'WebSocket' : 'HTTP';
   const timer = setTimeout(() => controller.abort(), moving ? 250 : 4500);
   try {
     const headers = {'Content-Type':'application/json'};
     if (path === '/login' && window.navigator?.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1)
       headers['X-Peng-Device'] = 'iPad';
-    const response = await fetch(path, {method:'POST', headers,
-      body:JSON.stringify(data), signal:controller.signal});
-    const result = await response.json();
-    if (moving && start != null) {
-      const elapsed = Math.round(window.performance.now() - start);
-      if (elapsed >= peak) {
-        peak = elapsed;
-        processing = Number(response.headers.get('X-Peng-Processing-Ms') || 0);
-      }
+    let status, result;
+    if (transport === 'WebSocket') {
+      ({status,result} = await socketCommand(data,controller.signal));
+    } else {
+      const response = await fetch(path, {method:'POST', headers,
+        body:JSON.stringify(data), signal:controller.signal});
+      result = await response.json();
+      status = response.status ?? (response.ok ? 200 : 500);
     }
-    if (!response.ok) {
-      if (response.status === 403 && path !== '/login' && token === data.token) {
+    if (status !== 200) {
+      if (status === 403 && path !== '/login' && token === data.token) {
         token = '';
         sessionStorage.removeItem('token');
         reset(); show(); refreshPolicy();
@@ -113,6 +137,7 @@ async function api(path, data) {
     }
     return result;
   } finally {
+    if (!token) stopSocket();
     if (activeCommand === controller) activeCommand = undefined;
     clearTimeout(timer);
   }
@@ -293,6 +318,7 @@ $('pair').onsubmit = async e => {
     sessionStorage.setItem('token', token);
     pin.blur?.();
     show();
+    connectSocket();
     window.scrollTo(0,0);
     connection(true,session.computerName); $('status').textContent = '';
   } catch (e) { notify(e.message); }
@@ -318,6 +344,7 @@ async function refreshPolicy() {
 async function checkSession() {
   if (!token && !document.hidden) return refreshPolicy();
   if (!token || document.hidden) return;
+  connectSocket();
   const current = token, checkedGeneration = generation;
   try {
     const session = await api('/session',{token:current});
@@ -327,11 +354,11 @@ async function checkSession() {
     else if (!token) notify('Сеанс завершён. Введите PIN с Mac.');
   }
 }
-$('settings').onclick = () => { timing(); $('prefs').showModal(); };
+$('settings').onclick = () => $('prefs').showModal();
 $('done').onclick = () => $('prefs').close();
 $('logout').onclick = async () => {
   const previous = token;
-  token = ''; sessionStorage.removeItem('token'); reset(); show(); refreshPolicy();
+  token = ''; stopSocket(); sessionStorage.removeItem('token'); reset(); show(); refreshPolicy();
   try { await api('/logout',{token:previous}); }
   catch { notify('Локальный выход. Для сброса всех сеансов остановите сервер.'); }
 };
@@ -348,9 +375,8 @@ window.addEventListener('offline', () => {
 });
 window.addEventListener('online',checkSession);
 async function drain() {
-  if (busy) return;
-  busy = true;
-  while (queue.length && token) {
+  while (queue.length && token && hasRoom(queue[0].cmd)) {
+    busy++;
     const id = generation;
     const item = queue.shift();
     try {
@@ -360,7 +386,6 @@ async function drain() {
       if (id === generation) {
         // Never replay uncertain deltas or release a click at an uncertain position.
         if (e.name === 'AbortError' && ['move','scroll'].includes(item.cmd)) {
-          timeouts++;
           if (queue.every(next => ['move','scroll'].includes(next.cmd))) {
             queue.length = 0;
             dx = dy = 0;
@@ -374,9 +399,26 @@ async function drain() {
           connection(false); notify('Нет ответа от Mac. Проверьте подключение.');
         } else notify(e.message);
       }
+    } finally {
+      busy--;
+      scheduleMotion();
     }
   }
-  busy = false;
+}
+
+// Send from the pointer event when possible. A full window wakes on acknowledgement.
+function scheduleMotion() {
+  if (motionStart == null || !isMotion(motion) || !token || document.hidden ||
+      socket?.readyState !== 1 || queue.length ||
+      !hasRoom(motion) || !(Math.round(dx) || Math.round(dy))) return;
+  const remaining = lastMotion + 14 - window.performance.now();
+  if (remaining <= 0) flush();
+  else if (motionTimer == null) {
+    motionTimer = setTimeout(() => {
+      motionTimer = undefined;
+      scheduleMotion();
+    }, Math.ceil(remaining));
+  }
 }
 
 function flush(cmd) {
@@ -385,9 +427,15 @@ function flush(cmd) {
   while (Math.round(dx) || Math.round(dy)) {
     if (queue.length >= 8) break;
     const x = clamp(dx), y = clamp(dy);
-    queue.push({cmd:motion, x, y});
+    const item = {cmd:motion,x,y};
+    if (motionStart != null) {
+      lastMotion = window.performance.now();
+    }
+    queue.push(item);
     dx -= x; dy -= y;
   }
+  clearTimeout(motionTimer);
+  motionTimer = motionStart = undefined;
   if (queue.length >= 8 && (cmd || Math.round(dx) || Math.round(dy))) {
     reset();
     notify('Связь медленная. Повторите действие.');
@@ -650,6 +698,10 @@ pad.onpointermove = e => {
   dx += (now.x-last.x)*scale;
   dy += (now.y-last.y)*scale;
   last = now;
+  if (isMotion(motion) && (Math.round(dx) || Math.round(dy))) {
+    motionStart ??= window.performance?.now();
+    scheduleMotion();
+  }
 };
 pad.onpointerup = e => {
   if (!points.has(e.pointerId)) return;
@@ -679,9 +731,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
   cancel();
   if (!$('keyboard').hidden) show();
 } });
-window.addEventListener('pagehide', () => { clearPin(); cancel(); });
+window.addEventListener('pagehide', () => { clearPin(); cancel(); stopSocket(); });
 window.addEventListener('blur', cancel);
-setInterval(() => { if (!busy && (dx || dy)) flush(); }, 17);
+setInterval(() => {
+  if (motionStart != null && socket?.readyState === 1) return;
+  if (!queue.length && hasRoom(motion) && (dx || dy)) flush();
+}, 17);
 
 $('connect').disabled = false;
 function fitRemote() {

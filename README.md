@@ -81,6 +81,7 @@ macOS 13 или новее, Safari на iPhone или iPad и общая сет�
 | `macOS/Bonjour.swift` | Регистрация имени в локальной сети |
 | `macOS/Preferences.swift` | Настройки Mac и управление автозапуском |
 | `macOS/Server.swift` | Сетевые интерфейсы и HTTP |
+| `macOS/WebSocket.swift` | Подключение и обработка сообщений WebSocket |
 | `macOS/Remote.swift` | Сеансы и проверка команд |
 | `macOS/InputEvents.swift` | События мыши, клавиатуры и мультимедиа |
 | `macOS/Info.plist` | Метаданные приложения |
@@ -106,7 +107,7 @@ open PengRemote.app
 
 ## Доступ и сеансы
 
-Используйте доверенную сеть. HTTP передаёт PIN, данные сеанса и ввод без шифрования. Не вводите пароли и не открывайте порт 8765 в интернет. QR-код содержит только адрес. Отключение PIN разрешает управление любому устройству в подсети.
+Используйте доверенную сеть. Пульт передаёт PIN и данные сеанса по HTTP, команды по WebSocket с резервным HTTP. Оба канала работают без шифрования. Не вводите пароли и не открывайте порт 8765 в интернет. QR-код содержит только адрес. Отключение PIN разрешает управление любому устройству в подсети.
 
 Сеансы не ограничены по времени. При девятом входе завершается самый старый сеанс. Для выхода на одном устройстве нажмите «Отключиться от Mac». Для отзыва всех сеансов смените PIN, переключите защиту или остановите сервер.
 
@@ -116,7 +117,7 @@ open PengRemote.app
 
 ```sh
 mkdir -p .build
-swiftc macOS/Bonjour.swift macOS/InputEvents.swift macOS/Remote.swift macOS/Server.swift tests/NativeTests.swift -o .build/test-native
+swiftc macOS/Bonjour.swift macOS/InputEvents.swift macOS/Remote.swift macOS/Server.swift macOS/WebSocket.swift tests/NativeTests.swift -o .build/test-native
 .build/test-native
 node --test tests/test_pad.js
 ```

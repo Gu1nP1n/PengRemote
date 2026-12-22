@@ -8,7 +8,7 @@
   <key>CFBundleIdentifier</key><string>local.pengremote.PengRemote</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>PengRemote.icns</string>
-  <key>CFBundleVersion</key><string>117</string>
+  <key>CFBundleVersion</key><string>121</string>
   <key>CFBundleShortVersionString</key><string>1.1.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>

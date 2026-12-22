@@ -191,9 +191,18 @@ struct NativeTests {
         }
         _ = try call("/assets/Info.plist",status:404)
         _ = try call("/Build.command",status:404)
+        _ = try call("/ws",status:403)
         _ = try call("/login",["pin":"123456"],status:403,origin:"null")
         _ = try call("/login",["pin":"000000"],status:403)
         guard let token = try call("/login",["pin":"123456"])["token"] as? String else { throw TestError.failed("pin") }
+        let finished = DispatchSemaphore(value:0)
+        Task.detached { [host] in
+            do {
+                try await checkSocket(host,token,session)
+                finished.signal()
+            } catch { print("WebSocket failure",error); exit(1) }
+        }
+        guard finished.wait(timeout:.now()+30) == .success else { throw TestError.failed("WebSocket timeout") }
         let user = ["token":token]
         _ = try call("/session",user)
         guard let second = try call("/login",["pin":"123456"])["token"] as? String else { throw TestError.failed("second") }
@@ -244,6 +253,57 @@ struct NativeTests {
         _ = try call("/login",["pin":"111111"],status:429)
         print("Native loopback checks passed. No system events sent.")
     }
+    static func checkSocket(_ host:String,_ token:String,_ session:URLSession) async throws {
+        var codec = WebSocket()
+        var fragments = Data([0x01,0x81,1,2,3,4,0x7a,0x80,0x81,1,2,3,4,0x7c])
+        guard case .text(let joined) = try codec.next(&fragments), joined == Data("{}".utf8),
+              fragments.isEmpty else { throw TestError.failed("fragmented message") }
+        for var invalid in [Data([0x81,0x01,0]), Data([0x81,0xfe,0x10,0])] {
+            do {
+                _ = try codec.next(&invalid)
+                throw TestError.failed("unmasked or oversized frame")
+            } catch WebSocket.Invalid.frame {}
+        }
+        let origin = "http://" + host
+        var upgrade = URLRequest(url:URL(string:"ws://" + host + "/ws")!)
+        upgrade.setValue(origin,forHTTPHeaderField:"Origin")
+        let ws = session.webSocketTask(with:upgrade)
+        ws.resume()
+        defer { ws.cancel(with:.normalClosure,reason:nil) }
+        let body = try JSONSerialization.data(withJSONObject:["cmd":"move","x":1,"y":1,"token":token])
+        var request = URLRequest(url:URL(string:origin+"/command")!)
+        request.httpMethod = "POST"
+        request.setValue(origin,forHTTPHeaderField:"Origin")
+        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        request.httpBody = body
+        let text = String(decoding:body,as:UTF8.self)
+        func exchange(_ payload:String,_ status:Int) async throws {
+            try await ws.send(.string(payload))
+            guard case .string(let value) = try await ws.receive(),
+                  let result = try JSONSerialization.jsonObject(with:Data(value.utf8)) as? [Any],
+                  result.first as? Int == status else { throw TestError.failed("WebSocket reply") }
+        }
+        try await exchange(text,200)
+        if ProcessInfo.processInfo.environment["PENG_BENCH"] == "1" {
+            var samples = [[Double](),[Double]()]
+            for i in 0..<410 {
+                try await Task.sleep(nanoseconds:17_000_000)
+                let start = ProcessInfo.processInfo.systemUptime
+                if i%2 == 0 {
+                    let (_,response) = try await session.data(for:request)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TestError.failed("HTTP") }
+                } else { try await exchange(text,200) }
+                if i >= 10 { samples[i%2].append((ProcessInfo.processInfo.systemUptime-start)*1000) }
+            }
+            for (name,times) in zip(["HTTP","WebSocket"],samples) {
+                let t = times.sorted()
+                print(name,String(format:"n=200 p50 %.3f p95 %.3f max %.3f ms",t[99],t[189],t[199]))
+            }
+            try await Task.sleep(nanoseconds:1_050_000_000)
+        }
+        try await exchange(#"{"cmd":"click","token":"invalid"}"#,403)
+    }
+
     final class Response: @unchecked Sendable { var cache: String?; var code = 0; var body = Data() }
     enum TestError: Error { case failed(String) }
 }

@@ -81,6 +81,7 @@ Native build and test files.
 | `macOS/Bonjour.swift` | Local name registration |
 | `macOS/Preferences.swift` | Mac settings and login item management |
 | `macOS/Server.swift` | Network interfaces and HTTP |
+| `macOS/WebSocket.swift` | WebSocket handshake and message framing |
 | `macOS/Remote.swift` | Sessions and command validation |
 | `macOS/InputEvents.swift` | Mouse, keyboard and media events |
 | `macOS/Info.plist` | App metadata |
@@ -106,7 +107,7 @@ The script targets the current Mac architecture, bundles web assets and verifies
 
 ## Access and sessions
 
-Use a trusted network. HTTP carries the PIN, session data and input without encryption. Avoid typing passwords and never expose port 8765 to the internet. The QR code contains only the address. Disabling the PIN allows any device on the subnet to control your Mac.
+Use a trusted network. Pairing and session checks use HTTP. Commands use WebSocket with HTTP fallback. Both transports are unencrypted. Avoid typing passwords and never expose port 8765 to the internet. The QR code contains only the address. Disabling the PIN allows any device on the subnet to control your Mac.
 
 Sessions have no time limit. A ninth login evicts the oldest session. Choose Disconnect from Mac to sign out on one device. To revoke all sessions, click «Новый PIN» (New PIN), toggle PIN protection or stop the server.
 
@@ -116,7 +117,7 @@ Run from the project root. Browser client tests require Node.js. Swift tests use
 
 ```sh
 mkdir -p .build
-swiftc macOS/Bonjour.swift macOS/InputEvents.swift macOS/Remote.swift macOS/Server.swift tests/NativeTests.swift -o .build/test-native
+swiftc macOS/Bonjour.swift macOS/InputEvents.swift macOS/Remote.swift macOS/Server.swift macOS/WebSocket.swift tests/NativeTests.swift -o .build/test-native
 .build/test-native
 node --test tests/test_pad.js
 ```

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 
-function setup(signedIn=true, visualViewport, stallFirst=false) {
+function setup(signedIn=true, visualViewport, stallFirst=false, WebSocket, performance) {
   const elements = {}, requests = [], bodies = [], listeners = {};
   const get = id => elements[id] ??= {children:[],addEventListener:(name,fn)=>{listeners[name]=fn;}, style:{}, dataset:{}, getBoundingClientRect:()=>({left:0,top:0}), setPointerCapture() {}, setSelectionRange() {}, setAttribute() {}, focus() {}, querySelectorAll:()=>[]};
   get('digits').children = Array.from({length:6},()=>({
@@ -17,7 +17,7 @@ function setup(signedIn=true, visualViewport, stallFirst=false) {
   const document = {documentElement:{},createElement:()=>({}),getElementById:get, querySelectorAll:q=>q.startsWith('body') ? [] : [button],
     addEventListener:(name, fn) => {listeners[name] = fn;}};
   vm.runInNewContext(source, {
-    document, crypto:require('node:crypto').webcrypto, window:{visualViewport,addEventListener:(name,fn)=>{listeners[name]=fn;},scrollTo() {}}, sessionStorage:{getItem:()=>signedIn,setItem(){},removeItem(){}},
+    document, crypto:require('node:crypto').webcrypto, window:{performance,WebSocket,location:{host:"test.local:8765"},visualViewport,addEventListener:(name,fn)=>{listeners[name]=fn;},scrollTo() {}}, sessionStorage:{getItem:()=>signedIn,setItem(){},removeItem(){}},
     setInterval(fn,ms) {if(ms===17)listeners.frame=fn;}, clearInterval() {}, setTimeout, clearTimeout, AbortController,
     fetch:async (_, options) => {
       bodies.push(JSON.parse(options.body)); requests.push(bodies.at(-1).cmd);
@@ -359,4 +359,82 @@ test('remote follows viewport expansion after PIN dismissal', () => {
   view.height = 890;
   events.resize();
   assert.equal(style['--remote-height'],'890px');
+});
+
+test('WebSocket serializes input and never retries an uncertain click on HTTP', async () => {
+  const sent = [];
+  let ws;
+  class Socket {
+    constructor(url) {
+      assert.equal(url,'ws://test.local:8765/ws');
+      this.readyState = 1;
+      ws = this;
+    }
+    send(text) { sent.push(JSON.parse(text).cmd); }
+    close() {}
+  }
+  const {button, requests} = setup(true, undefined, false, Socket);
+  button.onclick();
+  button.dataset.c = 'right';
+  button.onclick();
+  assert.deepEqual(sent,['click']);
+  ws.onmessage({data:'[200,0,{"result":"OK"}]'});
+  await tick();
+  assert.deepEqual(sent,['click','right']);
+  ws.onclose();
+  await tick();
+  assert.deepEqual(requests,[]);
+  button.dataset.c = 'esc';
+  button.onclick();
+  await tick();
+  assert.deepEqual(requests,['esc']);
+});
+
+test('WebSocket allows three unacknowledged movements but holds clicks until all replies', async () => {
+  const sent = [];
+  let ws;
+  class Socket {
+    constructor() { this.readyState = 1; ws = this; }
+    send(text) { sent.push(JSON.parse(text).cmd); }
+    close() {}
+  }
+  const {pad, listeners, button} = setup(true, undefined, false, Socket);
+  const ack = async () => { ws.onmessage({data:'[200,0,{"result":"OK"}]'}); await tick(); };
+  pad.onpointerdown(touch(0));
+  for (const x of [18,32,46,60]) {
+    pad.onpointermove(touch(x));
+    listeners.frame();
+  }
+  assert.deepEqual(sent,['move','move','move']);
+  pad.onpointerup(touch(60));
+  button.onclick();
+  await ack();
+  assert.deepEqual(sent,['move','move','move','move']);
+  await ack(); await ack();
+  assert.equal(sent.length,4);
+  await ack();
+  assert.equal(sent[4],'click');
+  await ack();
+});
+
+test('first WebSocket motion skips the timer and rapid samples are combined', async () => {
+  const sent = [];
+  let ws, now = 100;
+  class Socket {
+    constructor() { this.readyState = 1; ws = this; }
+    send(text) { sent.push(JSON.parse(text)); }
+    close() {}
+  }
+  const {pad} = setup(true, undefined, false, Socket, {now:()=>now});
+  pad.onpointerdown(touch(0));
+  pad.onpointermove(touch(10));
+  assert.equal(sent.length,1);
+  now += 4;
+  pad.onpointermove(touch(14));
+  assert.equal(sent.length,1);
+  now += 12;
+  pad.onpointermove(touch(22));
+  assert.deepEqual(sent.map(r=>r.x),[20,24]);
+  for (const _ of sent) ws.onmessage({data:'[200,1,{"result":"OK"}]'});
+  await tick();
 });
