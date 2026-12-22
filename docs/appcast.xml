@@ -1,0 +1,37 @@
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>PengRemote</title>
+        <sparkle:bundleIdentifier>local.pengremote.PengRemote</sparkle:bundleIdentifier>
+        <item>
+            <title>1.1.0</title>
+            <pubDate>Tue, 22 Dec 2026 20:56:10 +0300</pubDate>
+            <link>https://github.com/Gu1nP1n/PengRemote</link>
+            <sparkle:version>123</sparkle:version>
+            <sparkle:shortVersionString>1.1.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## PengRemote 1.1.0
+
+- Постоянный адрес пульта через Bonjour: ярлык на экране «Домой» работает и после смены IP.
+- Быстрее отклик: управление по WebSocket, плавный курсор, ускорение, перетаскивание без рывков.
+- Настройки Mac: автозапуск, имя пульта, защита PIN, русский и английский языки.
+- Обновления прямо из приложения.
+- После обновления с 1.0.1 один раз выдайте «Универсальный доступ» заново: нажмите «Запросить доступ».
+
+---
+
+- Persistent Bonjour address: your Home Screen shortcut keeps working after an IP change.
+- Faster response: WebSocket control, smooth pointer, acceleration and steadier dragging.
+- Mac settings: launch at login, remote name, PIN protection, Russian and English.
+- In-app updates.
+- When moving from 1.0.1, grant Accessibility access once more: click Request Access.
+]]></description>
+            <enclosure url="https://github.com/Gu1nP1n/PengRemote/releases/download/v1.1.0/PengRemote-1.1.0-macOS-arm64.dmg" length="3111100" type="application/octet-stream" sparkle:edSignature="yA2g4EA98iQNz5J+lw4aD+6DMKPzVQCA1gDG8snBQHnVezUqee61zyQY22MMT/64qjBLQX+fB7wjW8WJEUm6Dw=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: Pi5nAnUQs10m4pIhL8tS8wzdKjCKqOGaDdYH0tZBILzA0X/YdbtzQiMqro5Hpvzo8PwyYSzKBrywvTlwn6i3Cg==
+length: 2470
+-->
