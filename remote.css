@@ -175,3 +175,12 @@ label[for="language"]{align-items:center}
 #login[data-compact] p{font-size:14px;margin:6px auto 12px}
 #login[data-compact] #connect{height:44px;margin-top:10px}
 [data-c="forward"] svg{transform:rotate(180deg)}
+
+html:has(#remote:not([hidden])),body:has(#remote:not([hidden])){
+  overflow:hidden;overscroll-behavior:none;height:100%;min-height:0
+}
+main:has(#remote:not([hidden])){
+  position:fixed;inset:0 0 auto;height:var(--remote-height,100dvh)
+}
+#remote{touch-action:none;min-height:0}
+#timing{font-size:12px;font-variant-numeric:tabular-nums}

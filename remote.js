@@ -54,16 +54,41 @@ function show() {
   $('login').hidden = !!token;
   $('remote').hidden = !token;
   $('keyboard').hidden = true;
+  fitRemote();
   prime();
   if ($('prefs').open) $('prefs').close();
 }
 show();
 
 let activeCommand;
+let peak = 0, processing = 0, timeouts = 0;
+const scriptStarted = window.performance?.now();
+function timing() {
+  const nav = window.performance?.getEntriesByType('navigation')[0];
+  const resources = window.performance?.getEntriesByType('resource') || [];
+  const end = path => resources.find(entry => entry.name.endsWith(path))?.responseEnd;
+  const paint = window.performance?.getEntriesByName('first-contentful-paint')[0]?.startTime;
+  const standalone = window.navigator?.standalone || window.matchMedia?.('(display-mode: standalone)').matches;
+  const ms = language === 'ru' ? 'мс' : 'ms';
+  const labels = language === 'ru'
+    ? ['Поиск имени', 'Соединение', 'Ожидание ответа', 'До первого байта', 'Макс. отклик движения', 'Обработка на Mac', 'Тайм-ауты']
+    : ['DNS', 'Connection', 'Waiting for response', 'First byte', 'Peak motion latency', 'Mac processing', 'Timeouts'];
+  const values = [nav?.domainLookupEnd - nav?.domainLookupStart, nav?.connectEnd - nav?.connectStart,
+    nav?.responseStart - nav?.requestStart, nav?.responseStart, peak, processing, timeouts];
+  const extra = language === 'ru' ? ['Старт JS','Первое содержимое'] : ['JS start','First content'];
+  labels.push('HTML','CSS','JS',...extra);
+  values.push(nav?.responseEnd,end('/remote.css'),end('/remote.js'),scriptStarted,paint);
+  $('timing').textContent = (standalone ? 'Standalone' : 'Browser') + ' · ' + labels.map((label,i) => {
+    const value = values[i];
+    return label + ' ' + (Number.isFinite(value) ? Math.round(value) + (i !== 6 ? ' '+ms : '') : '—');
+  }).join(' · ');
+}
 async function api(path, data) {
   const controller = new AbortController();
   if (path === '/command') activeCommand = controller;
-  const timer = setTimeout(() => controller.abort(), 4500);
+  const moving = path === '/command' && (data.cmd === 'move' || data.cmd === 'scroll');
+  const start = window.performance?.now();
+  const timer = setTimeout(() => controller.abort(), moving ? 250 : 4500);
   try {
     const headers = {'Content-Type':'application/json'};
     if (path === '/login' && window.navigator?.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1)
@@ -71,6 +96,13 @@ async function api(path, data) {
     const response = await fetch(path, {method:'POST', headers,
       body:JSON.stringify(data), signal:controller.signal});
     const result = await response.json();
+    if (moving && start != null) {
+      const elapsed = Math.round(window.performance.now() - start);
+      if (elapsed >= peak) {
+        peak = elapsed;
+        processing = Number(response.headers.get('X-Peng-Processing-Ms') || 0);
+      }
+    }
     if (!response.ok) {
       if (response.status === 403 && path !== '/login' && token === data.token) {
         token = '';
@@ -232,7 +264,7 @@ function fitPin() {
   login.style.setProperty('--visible-top', view.offsetTop + 'px');
   login.style.setProperty('--visible-height', view.height + 'px');
 }
-window.visualViewport?.addEventListener('resize', fitPin);
+window.visualViewport?.addEventListener('resize', () => { fitPin(); fitRemote(); });
 window.visualViewport?.addEventListener('scroll', fitPin);
 pin.onfocus = () => { pin.dataset.focused = 'yes'; renderPin(); fitPin(); };
 pin.onblur = () => { delete pin.dataset.focused; setTimeout(fitPin, 180); };
@@ -259,7 +291,9 @@ $('pair').onsubmit = async e => {
     const session = await api('/login', {pin:pin.value});
     token = session.token;
     sessionStorage.setItem('token', token);
+    pin.blur?.();
     show();
+    window.scrollTo(0,0);
     connection(true,session.computerName); $('status').textContent = '';
   } catch (e) { notify(e.message); }
   finally {
@@ -293,7 +327,7 @@ async function checkSession() {
     else if (!token) notify('Сеанс завершён. Введите PIN с Mac.');
   }
 }
-$('settings').onclick = () => $('prefs').showModal();
+$('settings').onclick = () => { timing(); $('prefs').showModal(); };
 $('done').onclick = () => $('prefs').close();
 $('logout').onclick = async () => {
   const previous = token;
@@ -318,12 +352,23 @@ async function drain() {
   busy = true;
   while (queue.length && token) {
     const id = generation;
+    const item = queue.shift();
     try {
-      const item = queue.shift();
       await api('/command', {token, ...item});
       if (id === generation && $('linkState').dataset.ok !== 'true') connection(true);
     } catch (e) {
       if (id === generation) {
+        // Never replay uncertain deltas or release a click at an uncertain position.
+        if (e.name === 'AbortError' && ['move','scroll'].includes(item.cmd)) {
+          timeouts++;
+          if (queue.every(next => ['move','scroll'].includes(next.cmd))) {
+            queue.length = 0;
+            dx = dy = 0;
+            tapOK = false;
+            connection(false);
+            continue;
+          }
+        }
         reset(); prime();
         if (e.name === 'TypeError' || e.name === 'AbortError') {
           connection(false); notify('Нет ответа от Mac. Проверьте подключение.');
@@ -517,6 +562,7 @@ pad.addEventListener('wheel', e => {
   previousTap = null;
 }, {passive:false});
 window.addEventListener('resize', () => {
+  fitRemote();
   if (points.size) cancel();
 });
 pad.onpointerdown = e => {
@@ -636,3 +682,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 window.addEventListener('pagehide', () => { clearPin(); cancel(); });
 window.addEventListener('blur', cancel);
 setInterval(() => { if (!busy && (dx || dy)) flush(); }, 17);
+
+$('connect').disabled = false;
+function fitRemote() {
+  const view = window.visualViewport;
+  if (!view || $('remote').hidden || view.scale !== 1) return;
+  document.documentElement.style.setProperty('--remote-height', view.height + 'px');
+}

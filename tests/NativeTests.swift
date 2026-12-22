@@ -134,6 +134,16 @@ struct NativeTests {
         server.start()
         defer { server.stop() }
         guard ready.wait(timeout:.now()+5) == .success, !host.isEmpty else { throw TestError.failed("listen") }
+        // The HTTP port must reject TLS before the five-second header timeout.
+        let probe = NWConnection(host:"127.0.0.1",port:NWEndpoint.Port(rawValue:UInt16(host.split(separator:":").last!)!)!,using:.tcp)
+        let rejected = DispatchSemaphore(value:0)
+        probe.start(queue:.global())
+        probe.send(content:Data([0x16,0x03,0x01,0,1,1]),completion:.idempotent)
+        probe.receive(minimumIncompleteLength:1,maximumLength:16) { data,_,done,error in
+            if data?.isEmpty != false && (done || error != nil) { rejected.signal() }
+        }
+        guard rejected.wait(timeout:.now()+1) == .success else { throw TestError.failed("TLS probe timeout") }
+        probe.cancel()
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.timeoutIntervalForRequest = 4

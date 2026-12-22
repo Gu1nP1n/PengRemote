@@ -44,13 +44,23 @@ private final class Client {
 }
 
 final class Server {
-    private let queue = DispatchQueue(label:"PengRemote.input")
+    private let queue = DispatchQueue(label:"PengRemote.input",qos:.userInteractive)
     private let listener: NWListener
     private let remote: Remote
     private let lan: LAN
     private var clients = [ObjectIdentifier:Client]()
     private var timer: DispatchSourceTimer?
     private var running = false
+    private var activity: NSObjectProtocol?
+    private func updateActivity() {
+        if remote.hasSessions && activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options:.userInitiatedAllowingIdleSystemSleep,
+                                                             reason:"PengRemote interactive input")
+        } else if !remote.hasSessions, let current = activity {
+            ProcessInfo.processInfo.endActivity(current)
+            activity = nil
+        }
+    }
     private var host = ""
     private var alias: String?
 
@@ -111,6 +121,7 @@ final class Server {
             clock.setEventHandler { [weak self] in
                 guard let self else { return }
                 self.remote.tick()
+                self.updateActivity()
                 for client in self.clients.values where client.deadline < ProcessInfo.processInfo.systemUptime {
                     self.close(client)
                 }
@@ -140,6 +151,7 @@ final class Server {
         listener.cancel()
         for client in clients.values { close(client) }
         remote.reset(pin:"")
+        updateActivity()
     }
     private func close(_ client: Client) {
         clients.removeValue(forKey:ObjectIdentifier(client))
@@ -150,11 +162,19 @@ final class Server {
         client.connection.receive(minimumIncompleteLength:1, maximumLength:16384) { [weak self,weak client] data,_,done,error in
             guard let self, let client, self.running, self.clients[ObjectIdentifier(client)] != nil else { return }
             guard error == nil, let data, !data.isEmpty else { self.close(client); return }
+            if client.buffer.isEmpty { client.deadline = ProcessInfo.processInfo.systemUptime + 5 }
             client.buffer.append(data)
+            // A TLS handshake cannot contain an HTTP request on this plaintext listener.
+            // Close immediately instead of waiting for the HTTP header timeout.
+            if client.buffer.starts(with: [0x16, 0x03]) {
+                self.close(client)
+                return
+            }
             guard client.buffer.count <= 16384 else { self.close(client); return }
             do {
+                let start = ProcessInfo.processInfo.systemUptime
                 if let reply = try self.parse(client.buffer, client.connection.endpoint) {
-                    self.send(reply,to:client,finish:done || reply.code >= 400)
+                    self.send(reply,to:client,elapsed:ProcessInfo.processInfo.systemUptime - start,finish:done || reply.code >= 400)
                 } else if done { self.close(client) }
                 else { self.receive(client) }
             } catch { self.send(Reply(400,"Некорректный запрос"),to:client,finish:true) }
@@ -207,9 +227,10 @@ final class Server {
         return remote.handle(path,Data(body),device:device,address:ip.debugDescription)
     }
 
-    private func send(_ reply: Reply, to client: Client, finish: Bool) {
+    private func send(_ reply: Reply, to client: Client, elapsed: TimeInterval = 0, finish: Bool) {
         let cache = reply.mime.hasPrefix("image/") ? "private, max-age=86400" : "no-store"
         let headers = ["HTTP/1.1 \(reply.code) \(reply.code == 200 ? "OK" : "Error")",
+                       "X-Peng-Processing-Ms: \(Int(elapsed * 1000))",
                        "Content-Type: \(reply.mime)", "Content-Length: \(reply.body.count)",
                        "Cache-Control: " + cache, "X-Frame-Options: DENY", "X-Content-Type-Options: nosniff",
                        "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
@@ -220,7 +241,7 @@ final class Server {
         client.connection.send(content:response,completion:.contentProcessed { [weak self,weak client] error in
             guard let self, let client, self.running else { return }
             if finish || error != nil { self.close(client); return }
-            client.deadline = ProcessInfo.processInfo.systemUptime + 5
+            client.deadline = ProcessInfo.processInfo.systemUptime + 45
             self.receive(client)
         })
     }

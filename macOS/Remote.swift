@@ -78,6 +78,8 @@ final class Remote {
         self.files = files
     }
 
+    var hasSessions: Bool { !sessions.isEmpty }
+
     var devices: [RemoteDevice] {
         sessions.values.sorted { $0.start < $1.start }.map {
             RemoteDevice(id:$0.id,name:$0.name,address:$0.address,lastSeen:$0.lastSeen)

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 
-function setup(signedIn=true, visualViewport) {
+function setup(signedIn=true, visualViewport, stallFirst=false) {
   const elements = {}, requests = [], bodies = [], listeners = {};
   const get = id => elements[id] ??= {children:[],addEventListener:(name,fn)=>{listeners[name]=fn;}, style:{}, dataset:{}, getBoundingClientRect:()=>({left:0,top:0}), setPointerCapture() {}, setSelectionRange() {}, setAttribute() {}, focus() {}, querySelectorAll:()=>[]};
   get('digits').children = Array.from({length:6},()=>({
@@ -21,6 +21,9 @@ function setup(signedIn=true, visualViewport) {
     setInterval(fn,ms) {if(ms===17)listeners.frame=fn;}, clearInterval() {}, setTimeout, clearTimeout, AbortController,
     fetch:async (_, options) => {
       bodies.push(JSON.parse(options.body)); requests.push(bodies.at(-1).cmd);
+      if (stallFirst && requests.length === 1) {
+        return new Promise((_,reject) => options.signal.addEventListener('abort',()=>reject(options.signal.reason)));
+      }
       return {ok:true, json:async () => ({token:true, computerName:"Тестовый Mac"})};
     }
   });
@@ -331,6 +334,29 @@ test('network loss discards queued clicks and reconnect checks the session', asy
 
 test('page uses local scripts and styles without inline handlers', () => {
   const html = fs.readFileSync('index.html','utf8');
-  assert.match(html, /<script src="\/remote.js"><\/script>/);
+  assert.match(html, /<script defer src="\/remote.js"><\/script>/);
   assert.doesNotMatch(html, /<script>|<style>|\s(?:style|on\w+)=/i);
+});
+
+test('a stalled movement does not block the rest of the gesture', async () => {
+  const {pad, listeners, requests} = setup(true, undefined, true);
+  pad.onpointerdown(touch(0));
+  pad.onpointermove(touch(22));
+  listeners.frame();
+  await new Promise(resolve => setTimeout(resolve, 320));
+  pad.onpointermove(touch(39));
+  listeners.frame();
+  assert.deepEqual(requests, ['move','move']);
+});
+
+test('remote follows viewport expansion after PIN dismissal', () => {
+  const events = {};
+  const view = {scale:1,height:600,addEventListener(type,fn){events[type]=fn;}};
+  const {document,get} = setup(false,view);
+  const style = document.documentElement.style = {setProperty(k,v){this[k]=v;}};
+  get('remote').hidden = false;
+  get('login').hidden = true;
+  view.height = 890;
+  events.resize();
+  assert.equal(style['--remote-height'],'890px');
 });
