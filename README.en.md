@@ -63,7 +63,7 @@ Open the gear menu and choose Русский or English. Russian is the default.
 
 Wait for “QR Bonjour”. The default address uses the Mac name transliterated to Latin letters and digits, e.g. `http://pengremote-macbookair2.local:8765/` for MacBook Air 2. This name is visible on the local network. Click the gear, disable «Использовать имя Mac» and enter 1–32 ASCII letters or digits, e.g. `Office2`. Click «Сохранить» to save. If the name is taken, the app appends a number and remembers the address. Recreate your shortcut using the QR code after a change.
 
-Select an address row to switch the QR code. Use the IP address if Bonjour is unavailable. Switching addresses may require another login and language selection. If the IP changes, the app tries to restart on the same interface with a new PIN. Guest Wi-Fi may block discovery or direct connections. Use a trusted network. A local name does not authenticate the Mac or encrypt HTTP.
+Select Bonjour or IP below the QR code. The copy button copies the full URL including http:// and the port. Only the IP address appears when Bonjour is unavailable. Switching addresses may require another login and language selection. If the IP changes, the app tries to restart on the same interface with a new PIN. Guest Wi-Fi may block discovery or direct connections. Use a trusted network. A local name does not authenticate the Mac or encrypt HTTP.
 
 ### Launch at login in 1.1.0
 

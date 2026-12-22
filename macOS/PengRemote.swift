@@ -370,19 +370,41 @@ struct RemotePanel: View {
     private var active: Bool { !model.address.isEmpty }
     private let amber = Color(red:1,green:0.73,blue:0.3)
 
-    private func addressRow(_ url: String, label: String) -> some View {
-        HStack(spacing:8) {
-            Button { model.selectQR(url) } label: {
-                Image(systemName:model.qrAddress == url ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(model.qrAddress == url ? amber : Color.secondary)
-                Text(url).font(.system(size:12,design:.monospaced)).lineLimit(2).fixedSize(horizontal:false,vertical:true).minimumScaleFactor(0.82)
-            }.buttonStyle(.plain).help(model.t("Показать QR · ") + label)
-            Spacer(minLength:0)
+    private func segment(_ title: String, url: String) -> some View {
+        let selected = model.qrAddress == url
+        return Button {
+            if !selected {
+                copied = ""
+                model.selectQR(url)
+            }
+        } label: {
+            Text(title).font(.callout.weight(.semibold))
+                .foregroundStyle(selected ? amber : Color.secondary)
+                .frame(maxWidth:.infinity).padding(.vertical,6)
+                .background(.white.opacity(selected ? 0.14 : 0),in:RoundedRectangle(cornerRadius:7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(model.t("Показать QR · ") + title)
+    }
+
+    private func addressRow(_ url: String) -> some View {
+        let label = model.t(url == model.address ? "IP-адрес" : "адрес Bonjour")
+        let display = url.hasPrefix("http://") ? String(url.dropFirst(7)) : url
+        return HStack(spacing:8) {
+            Text(display).font(.system(size:12,design:.monospaced))
+                .lineLimit(2).fixedSize(horizontal:false,vertical:true)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .help(url)
             Button {
                 NSPasteboard.general.clearContents()
                 if NSPasteboard.general.setString(url,forType:.string) { copied = url }
                 DispatchQueue.main.asyncAfter(deadline:.now()+2) { if copied == url { copied = "" } }
             } label: { Image(systemName:copied == url ? "checkmark" : "doc.on.doc") }
+            .buttonStyle(.plain)
+            .foregroundStyle(copied == url ? amber : Color.secondary)
+            .accessibilityLabel(model.t("Скопировать ") + label)
             .help(model.t("Скопировать ") + label)
         }
     }
@@ -429,12 +451,18 @@ struct RemotePanel: View {
                         } else { Label(model.t("Без PIN"),systemImage:"lock.open").foregroundStyle(amber) }
                     }
                 }
-                VStack(spacing:6) {
+                VStack(spacing:8) {
                     if !model.localAddress.isEmpty {
-                        addressRow(model.localAddress,label:model.t("адрес Bonjour"))
+                        HStack(spacing:3) {
+                            segment("Bonjour",url:model.localAddress)
+                            segment("IP",url:model.address)
+                        }
+                        .padding(3).background(.black.opacity(0.28),in:RoundedRectangle(cornerRadius:10))
                     }
-                    addressRow(model.address,label:model.t("IP-адрес"))
-                }.padding(9).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
+                    addressRow(model.qrAddress)
+                        .padding(.horizontal,10).padding(.vertical,9)
+                        .background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:9))
+                }
                 VStack(alignment:.leading,spacing:6) {
                     Text(model.t("Устройства") + " · " + String(model.devices.count)).font(.headline)
                     if model.devices.isEmpty {
