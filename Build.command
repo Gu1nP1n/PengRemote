@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .build
 work=$(mktemp -d "$PWD/.build/package.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
 app="$work/PengRemote.app"
 res="$app/Contents/Resources"
 icons="$work/PengRemote.iconset"
@@ -17,8 +18,23 @@ iconutil -c icns "$icons" -o "$res/PengRemote.icns"
 swiftc -O -target "$(uname -m)-apple-macosx13.0" macOS/*.swift -o "$app/Contents/MacOS/PengRemote"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-if [[ -e PengRemote.app ]]; then
-    mv PengRemote.app "$work/previous.app"
+# Swap complete bundles on the same volume. The old bundle is now in the
+# temporary directory, which the EXIT trap removes even on a failed build.
+if [[ -L PengRemote.app ]]; then
+    echo "PengRemote.app — символическая ссылка. Замена отменена." >&2
+    exit 1
+elif [[ -e PengRemote.app ]]; then
+    expected=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
+    current=$(plutil -extract CFBundleIdentifier raw PengRemote.app/Contents/Info.plist)
+    [[ "$current" == "$expected" ]] || { echo "Другой идентификатор приложения. Замена отменена." >&2; exit 1; }
+    swift -e '
+        import Darwin
+        guard renamex_np(CommandLine.arguments[1], CommandLine.arguments[2], UInt32(RENAME_SWAP)) == 0 else {
+            perror("renamex_np")
+            exit(1)
+        }
+    ' "$app" "$PWD/PengRemote.app"
+else
+    mv "$app" "$PWD/PengRemote.app"
 fi
-mv "$app" .
 echo "Готово: $PWD/PengRemote.app"

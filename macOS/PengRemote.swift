@@ -13,7 +13,7 @@ struct PengRemote: App {
 }
 
 @MainActor
-final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
+final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     @Published var choices = [LAN]()
     @Published var selected: LAN?
     @Published var address = ""
@@ -58,8 +58,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
             }
             self.localAddress = "http://\(name):\(port)"
             self.selectQR(self.localAddress)
-            let lastName = defaults.string(forKey:"bonjourName")
-            self.message = lastName != nil && lastName != name ? "Имя изменилось · обновите ярлык" : "Пульт доступен"
+            self.message = "Пульт доступен"
             defaults.set(name,forKey:"bonjourName")
         }
     }
@@ -79,6 +78,43 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
     @Published var devices = [RemoteDevice]()
     private var item: NSStatusItem?
     private let panel = NSPopover()
+    private var preferencesWindow: NSWindow?
+    private var waitingForNetwork = false
+    private var manuallyStopped: Bool {
+        get { UserDefaults.standard.bool(forKey:"serverManuallyStopped") }
+        set { UserDefaults.standard.set(newValue,forKey:"serverManuallyStopped") }
+    }
+
+    func openPreferences() {
+        panel.performClose(nil)
+        NSApp.activate(ignoringOtherApps:true)
+        if let window = preferencesWindow {
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        let content = NSHostingController(rootView:PreferencesView(model:self))
+        let window = NSWindow(contentViewController:content)
+        window.title = "Настройки PengRemote"
+        window.styleMask = [.titled,.closable,.miniaturizable]
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.setContentSize(content.view.fittingSize)
+        window.center()
+        preferencesWindow = window
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === preferencesWindow {
+            preferencesWindow = nil
+        }
+    }
+
+    func toggleServer() {
+        manuallyStopped = server != nil
+        waitingForNetwork = false
+        if manuallyStopped { stop() } else { start() }
+    }
 
     @objc private func togglePanel() {
         if panel.isShown { panel.performClose(nil) } else { openPanel() }
@@ -125,8 +161,8 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(didWake(_:)),
             name:NSWorkspace.didWakeNotification,object:nil)
+        waitingForNetwork = !manuallyStopped
         refresh()
-        if permitted && choices.count == 1 { start() }
         let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         item = status
         status.button?.image = NSImage(systemSymbolName:"rectangle.and.hand.point.up.left",accessibilityDescription:"PengRemote")
@@ -176,6 +212,11 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
             }
         }
         selected = current.count == 1 ? current.first : nil
+        if waitingForNetwork && !current.isEmpty {
+            waitingForNetwork = false
+            if selected != nil { start(); return }
+        }
+        if manuallyStopped && selected != nil { message = "Пульт остановлен"; return }
         message = current.isEmpty ? "Нет подключения к домашней сети" :
             current.count > 1 ? "Выберите домашнюю сеть" : "Адрес изменился. Запустите пульт."
     }
@@ -233,13 +274,21 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         starting = false
         message = "Пульт остановлен"
     }
+    var pinProtected: Bool { address.isEmpty || !pin.isEmpty }
+
+    func restoreRemoteDefaults() {
+        if !pinProtected { updatePIN(enabled:true) }
+        if !customSuffix.isEmpty { saveSuffix("") }
+    }
+
     func updatePIN(enabled: Bool) {
+        guard !address.isEmpty else { return }
         let next = enabled ? freshPIN() : ""
         server?.reset(pin:next)
         devices = []
         pin = next
     }
-    private var waitingForAccess = false
+    @Published private(set) var waitingForAccess = false
     private var restarting = false
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -262,7 +311,6 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
                     } else {
                         self.restarting = false
                         self.refresh()
-                        if self.permitted && self.choices.count == 1 { self.start() }
                         if !self.permitted { self.message = "Перезапустите PengRemote вручную" }
                     }
                 }
@@ -275,14 +323,17 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
 
     func requestAccess() {
         guard !restarting else { return }
-        panel.performClose(nil)
+        if waitingForAccess {
+            if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+            return
+        }
+        // The system prompt is asynchronous. A false result does not mean denial.
         waitingForAccess = true
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        let trusted = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
-        if trusted {
+        if AXIsProcessTrustedWithOptions([key:true] as CFDictionary) {
             checkAccess()
-        } else if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
         }
     }
 
@@ -298,10 +349,6 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
 
 struct RemotePanel: View {
     @ObservedObject var model: Controller
-    @State private var warning = false
-    @State private var editingName = false
-    @State private var draft = ""
-    @State private var automatic = true
     @State private var copied = ""
     private var active: Bool { !model.address.isEmpty }
     private let amber = Color(red:1,green:0.73,blue:0.3)
@@ -335,132 +382,85 @@ struct RemotePanel: View {
                     }
                 }
                 Spacer()
-                Button {
-                    automatic = model.customSuffix.isEmpty
-                    draft = automatic ? Bonjour.computerSuffix : model.customSuffix
-                    editingName.toggle()
-                } label: { Image(systemName:editingName ? "xmark" : "pencil") }
-                .help("Изменить имя Bonjour")
                 Text("1.1").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Button { model.openPreferences() } label: { Image(systemName:"gearshape") }
+                    .help("Настройки").accessibilityLabel("Настройки")
+                    .keyboardShortcut(",",modifiers:.command)
             }
-            if editingName {
-                let suffix = automatic ? Bonjour.computerSuffix : draft
-                Text("Имя пульта в сети").font(.headline)
-                Toggle("Использовать имя Mac",isOn:$automatic)
-                if !automatic {
-                    TextField("Например, Office2",text:$draft)
-                        .textFieldStyle(.roundedBorder)
-                    Text("От 1 до 32 символов. Только A–Z, a–z и 0–9.")
-                        .font(.caption).foregroundStyle(Bonjour.valid(draft) ? Color.secondary : amber)
-                }
-                if Bonjour.valid(suffix) {
-                    Text("pengremote-\(suffix.lowercased()).local:8765")
-                        .font(.callout.monospaced()).foregroundStyle(amber)
-                        .fixedSize(horizontal:false,vertical:true)
-                }
-                Text("Имя видно в локальной сети. Если оно занято, добавится номер. После смены адреса обновите ярлык.")
-                    .font(.callout).fixedSize(horizontal:false,vertical:true)
-                HStack {
-                    Button("Отмена") { editingName = false }.keyboardShortcut(.cancelAction)
-                    Spacer()
-                    Button("Сохранить") {
-                        model.saveSuffix(automatic ? "" : draft)
-                        editingName = false
-                    }.disabled(!Bonjour.valid(suffix)).keyboardShortcut(.defaultAction)
-                }
-            } else {
-                if model.choices.count > 1 {
-                    Picker("Сеть",selection:$model.selected) {
-                        Text("Выбрать").tag(nil as LAN?)
-                        ForEach(model.choices,id:\.self) { item in
-                            Text("\(item.device) · \(item.ip)").tag(Optional(item))
-                        }
-                    }.disabled(active || model.starting)
-                }
-                if active {
-                    HStack(spacing:16) {
-                        if let image = model.qr {
-                            Image(nsImage:image).interpolation(.none).resizable()
-                                .frame(width:116,height:116).padding(14).background(.white,in:RoundedRectangle(cornerRadius:14))
-                                .accessibilityLabel("QR-код адреса пульта")
-                        }
-                        VStack(alignment:.leading,spacing:10) {
-                            Text(model.qrAddress == model.address ? "QR по IP" : "QR Bonjour").font(.headline)
-                            Text("Наведите камеру iPhone или iPad на QR-код.").foregroundStyle(.secondary)
-                                .fixedSize(horizontal:false,vertical:true)
-                            if !model.pin.isEmpty {
-                                Text(model.pin).font(.system(size:26,weight:.semibold,design:.monospaced))
-                                    .tracking(2).foregroundStyle(amber).textSelection(.enabled)
-                            } else { Label("Без PIN",systemImage:"lock.open").foregroundStyle(amber) }
-                        }
+            if model.choices.count > 1 {
+                Picker("Сеть",selection:$model.selected) {
+                    Text("Выбрать").tag(nil as LAN?)
+                    ForEach(model.choices,id:\.self) { item in
+                        Text("\(item.device) · \(item.ip)").tag(Optional(item))
                     }
-                    VStack(spacing:6) {
-                        if !model.localAddress.isEmpty {
-                            addressRow(model.localAddress,label:"адрес Bonjour")
-                        }
-                        addressRow(model.address,label:"IP-адрес")
-                    }.padding(9).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
-                    HStack {
-                        Toggle("Защита PIN",isOn:Binding(get:{!model.pin.isEmpty},set:{ enabled in
-                            if enabled { model.updatePIN(enabled:true) } else { warning = true }
-                        })).toggleStyle(.switch).tint(amber)
-                        Spacer()
-                        Button("Новый PIN") { model.updatePIN(enabled:true) }
-                            .help("Завершить все сеансы и создать новый PIN")
+                }.disabled(active || model.starting)
+            }
+            if active {
+                HStack(spacing:16) {
+                    if let image = model.qr {
+                        Image(nsImage:image).interpolation(.none).resizable()
+                            .frame(width:116,height:116).padding(14).background(.white,in:RoundedRectangle(cornerRadius:14))
+                            .accessibilityLabel("QR-код адреса пульта")
                     }
-                    Text("Только для доверенной сети. HTTP без шифрования.").font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment:.leading,spacing:10) {
+                        Text(model.qrAddress == model.address ? "QR по IP" : "QR Bonjour").font(.headline)
+                        if !model.pin.isEmpty {
+                            Text(model.pin).font(.system(size:26,weight:.semibold,design:.monospaced))
+                                .tracking(2).foregroundStyle(amber).textSelection(.enabled)
+                            Button("Новый PIN") { model.updatePIN(enabled:true) }
+                                .help("Завершить все сеансы и создать новый PIN")
+                        } else { Label("Без PIN",systemImage:"lock.open").foregroundStyle(amber) }
+                    }
                 }
-                if active {
-                    VStack(alignment:.leading,spacing:6) {
-                        Text("Устройства · \(model.devices.count)").font(.headline)
-                        if model.devices.isEmpty {
-                            Text("Нет подключённых устройств").foregroundStyle(.secondary)
-                        } else {
-                            ScrollView {
-                                VStack(spacing:6) {
-                                    ForEach(model.devices) { device in
-                                        HStack {
-                                            Image(systemName:device.name == "iPad" ? "ipad" : device.name == "iPhone" ? "iphone" : "display")
-                                            VStack(alignment:.leading) {
-                                                Text("\(device.name) · \(device.address)").font(.callout)
-                                                Text("Активность \(device.lastSeen.formatted(date:.omitted,time:.standard))")
-                                                    .font(.caption).foregroundStyle(.secondary)
-                                            }
-                                            Spacer()
-                                            Button("Отключить") { model.disconnect(device) }.controlSize(.small)
-                                        }.frame(height:36)
-                                    }
+                VStack(spacing:6) {
+                    if !model.localAddress.isEmpty {
+                        addressRow(model.localAddress,label:"адрес Bonjour")
+                    }
+                    addressRow(model.address,label:"IP-адрес")
+                }.padding(9).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
+                VStack(alignment:.leading,spacing:6) {
+                    Text("Устройства · \(model.devices.count)").font(.headline)
+                    if model.devices.isEmpty {
+                        Text("Нет подключённых устройств").foregroundStyle(.secondary)
+                    } else {
+                        ScrollView {
+                            VStack(spacing:6) {
+                                ForEach(model.devices) { device in
+                                    HStack {
+                                        Image(systemName:device.name == "iPad" ? "ipad" : device.name == "iPhone" ? "iphone" : "display")
+                                        VStack(alignment:.leading) {
+                                            Text("\(device.name) · \(device.address)").font(.callout)
+                                            Text("Активность \(device.lastSeen.formatted(date:.omitted,time:.standard))")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Button("Отключить") { model.disconnect(device) }.controlSize(.small)
+                                    }.frame(height:36)
                                 }
-                            }.frame(height:CGFloat(min(2,model.devices.count)*42))
-                        }
+                            }
+                        }.frame(height:CGFloat(min(2,model.devices.count)*42))
                     }
                 }
-                Divider()
-                if !model.permitted {
-                    Label("Нет доступа к управлению Mac",systemImage:"hand.raised").foregroundStyle(amber)
-                    Text("Включите PengRemote в разделе «Универсальный доступ». После разрешения приложение перезапустится автоматически.")
-                        .font(.callout).fixedSize(horizontal:false,vertical:true)
-                    Button("Открыть настройки доступа") { model.requestAccess() }
-                }
-                HStack {
-                    if model.permitted {
+            }
+            Divider()
+            if !model.permitted {
+                Label("Нет доступа к управлению Mac",systemImage:"hand.raised").foregroundStyle(amber)
+                Text("Включите PengRemote в разделе «Универсальный доступ». После разрешения приложение перезапустится автоматически.")
+                    .font(.callout).fixedSize(horizontal:false,vertical:true)
+                Button(model.waitingForAccess ? "Открыть настройки доступа" : "Запросить доступ") { model.requestAccess() }
+            }
+            HStack {
+                if model.permitted {
                     Button(active ? "Остановить пульт" : "Запустить пульт") {
-                        if active { model.stop() } else { model.start() }
+                        model.toggleServer()
                     }.disabled(model.starting || model.selected == nil)
-                    }
-                    Spacer()
-                    Button("Выйти") { NSApp.terminate(nil) }.keyboardShortcut("q")
                 }
+                Spacer()
+                Button("Выйти") { NSApp.terminate(nil) }.keyboardShortcut("q")
             }
         }
         .padding(18).frame(width:364).fixedSize(horizontal:false,vertical:true).background(Color(red:0.08,green:0.085,blue:0.095))
         .preferredColorScheme(.dark)
         .onAppear { model.refresh() }
-        .alert("Выключить PIN?",isPresented:$warning) {
-            Button("Отмена",role:.cancel) {}
-            Button("Выключить PIN",role:.destructive) { model.updatePIN(enabled:false) }
-        } message: {
-            Text("Любое устройство в этой подсети сможет управлять клавиатурой и мышью Mac. Текущие сеансы завершатся. При следующем запуске PIN снова включится.")
-        }
     }
 }
