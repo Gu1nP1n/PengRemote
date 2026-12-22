@@ -305,7 +305,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
         devices = []
         pin = next
     }
-    @Published private(set) var waitingForAccess = false
+    private var waitingForAccess = false
+    private var requesting = false
     private var restarting = false
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -339,19 +340,28 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
     }
 
     func requestAccess() {
-        guard !restarting else { return }
-        if waitingForAccess {
-            if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                NSWorkspace.shared.open(url)
-            }
-            return
-        }
-        // The system prompt is asynchronous. A false result does not mean denial.
+        guard !restarting, !requesting else { return }
+        checkAccess()
+        guard !restarting, !permitted else { return }
         waitingForAccess = true
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        if AXIsProcessTrustedWithOptions([key:true] as CFDictionary) {
-            checkAccess()
+        requesting = true
+        // macOS ties the permission to the signature of a build. An entry left by another build looks
+        // enabled but does not work, so remove it first. Always name the bundle: without it
+        // tccutil would reset every app.
+        let prompt = { [weak self] in
+            DispatchQueue.main.async {
+                self?.requesting = false
+                // The system prompt is asynchronous. A false result does not mean denial.
+                let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                if AXIsProcessTrustedWithOptions([key:true] as CFDictionary) { self?.checkAccess() }
+            }
         }
+        guard !AXIsProcessTrusted(), let bundle = Bundle.main.bundleIdentifier else { prompt(); return }
+        let reset = Process()
+        reset.executableURL = URL(fileURLWithPath:"/usr/bin/tccutil")
+        reset.arguments = ["reset","Accessibility",bundle]
+        reset.terminationHandler = { _ in prompt() }
+        do { try reset.run() } catch { prompt() }
     }
 
     static func makeQR(_ url: String) -> NSImage? {
@@ -492,7 +502,7 @@ struct RemotePanel: View {
                 Label(model.t("Нет доступа к управлению Mac"),systemImage:"hand.raised").foregroundStyle(amber)
                 Text(model.t("Включите PengRemote в разделе «Универсальный доступ». После разрешения приложение перезапустится автоматически."))
                     .font(.callout).fixedSize(horizontal:false,vertical:true)
-                Button(model.waitingForAccess ? model.t("Открыть настройки доступа") : model.t("Запросить доступ")) { model.requestAccess() }
+                Button(model.t("Запросить доступ")) { model.requestAccess() }
             }
             HStack {
                 if model.permitted {

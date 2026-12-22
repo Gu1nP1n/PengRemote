@@ -32,7 +32,6 @@
 "Отключить" = "Disconnect";
 "Нет доступа к управлению Mac" = "Mac control is unavailable";
 "Включите PengRemote в разделе «Универсальный доступ». После разрешения приложение перезапустится автоматически." = "Enable PengRemote in Accessibility settings. The app will restart automatically once you grant access.";
-"Открыть настройки доступа" = "Open Accessibility Settings";
 "Запросить доступ" = "Request Access";
 "Остановить пульт" = "Stop Remote";
 "Запустить пульт" = "Start Remote";
