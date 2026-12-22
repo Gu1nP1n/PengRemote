@@ -72,7 +72,7 @@ struct PreferencesView: View {
                     Text(model.t("Настройки Mac")).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text("1.1").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(Controller.version).font(.caption.monospaced()).foregroundStyle(.secondary)
             }
             Picker(model.t("Язык приложения"),selection:$model.language) {
                 Text("Русский").tag("ru")

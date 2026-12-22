@@ -78,6 +78,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
         }
     }
 
+    static let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
     private static let english = Bundle.main.path(forResource:"en",ofType:"lproj").flatMap(Bundle.init(path:))
 
     func t(_ text: String) -> String {
@@ -431,7 +432,7 @@ struct RemotePanel: View {
                     }
                 }
                 Spacer()
-                Text("1.1").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(Controller.version).font(.caption.monospaced()).foregroundStyle(.secondary)
                 Button { model.openPreferences() } label: { Image(systemName:"gearshape") }
                     .help(model.t("Настройки")).accessibilityLabel(model.t("Настройки"))
                     .keyboardShortcut(",",modifiers:.command)

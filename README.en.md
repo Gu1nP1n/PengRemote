@@ -22,12 +22,12 @@ Control your Mac from Safari on iPhone or iPad over your local network. The macO
 
 ## Features
 
-- The panel opens when you launch or reopen the app. Devices (Устройства) shows valid sessions with device type, IP address and last request time. Click Отключить to revoke a single session.
+- The panel opens when you launch or reopen the app. Devices shows valid sessions with device type, IP address and last request time. Click Disconnect to revoke a single session.
 - Control playback, volume and full-screen mode.
 - Move the pointer, left-click, right-click or double-tap and hold to drag.
 - Scroll and zoom with two fingers. Swipe with three to switch desktops or view windows.
 - Type directly into the active window. Use shortcuts and Fn combinations such as Fn + ⌫ for forward delete.
-- Adjust pointer speed and choose English or Russian in remote settings. Russian is the default. Your browser remembers the choice for the current address.
+- Adjust pointer speed, turn pointer acceleration off or on (on by default) and choose English or Russian in remote settings. Russian is the default. Your browser remembers the choice for the current address.
 
 ## Technology and requirements
 
@@ -35,7 +35,7 @@ Requires macOS 13 or later, Safari on iPhone or iPad and a shared IPv4 network. 
 
 ## Getting started
 
-[Build from source](#building-from-source) or open the [Apple Silicon DMG](https://github.com/Gu1nP1n/PengRemote/releases/download/v1.0.1/PengRemote-1.0.1-macOS-arm64.dmg), drag PengRemote to Applications and eject the image.
+[Build from source](#building-from-source) or download the Apple Silicon DMG from the [latest release](https://github.com/Gu1nP1n/PengRemote/releases/latest), open it, drag PengRemote to Applications and eject the image.
 
 ### If macOS blocks the first launch
 
@@ -49,9 +49,10 @@ This exception applies only to PengRemote. If macOS reports malware or a damaged
 
 ### Pair your remote
 
+The Mac app starts in Russian. To switch it, click the gear and choose English. The steps below use the English labels.
 
-1. Open `PengRemote.app`. Click «Запросить доступ» and choose Open System Settings in the macOS prompt. If the prompt is missing or dismissed, click «Открыть настройки доступа» in PengRemote. Enable PengRemote under Accessibility. The app relaunches automatically.
-2. Allow local network access when prompted. If several networks appear, select your home network and click «Запустить пульт» (Start remote).
+1. Open `PengRemote.app`. Click **Request Access** and choose Open System Settings in the macOS prompt. Enable PengRemote under Accessibility. The app relaunches automatically. If you dismissed the prompt, click **Request Access** again. Grant access again after an update. You do not need to remove the old entry, the button does it for you.
+2. Allow local network access when prompted. If several networks appear, select your home network and click **Start Remote**.
 3. Scan the QR code or open the displayed address in Safari. Type or paste the PIN from your Mac. Pairing starts automatically after the sixth digit.
 4. Tap the sliders icon, then choose «Язык» → English. To save the remote, choose Share → Add to Home Screen in Safari.
 
@@ -59,19 +60,19 @@ This exception applies only to PengRemote. If macOS reports malware or a damaged
 
 Open the gear menu and choose Русский or English. Russian is the default. The Mac app saves your choice separately from the web remote.
 
-### Persistent address in 1.1.0
+### Persistent address
 
-Wait for “QR Bonjour”. The default address uses the Mac name transliterated to Latin letters and digits, e.g. `http://pengremote-macbookair2.local:8765/` for MacBook Air 2. This name is visible on the local network. Click the gear, disable «Использовать имя Mac» and enter 1–32 ASCII letters or digits, e.g. `Office2`. Click «Сохранить» to save. If the name is taken, the app appends a number and remembers the address. Recreate your shortcut using the QR code after a change.
+Wait for the “Bonjour QR code” label. The default address uses the Mac name transliterated to Latin letters and digits, e.g. `http://pengremote-macbookair2.local:8765/` for MacBook Air 2. This name is visible on the local network. Click the gear, turn off **Use Mac name** and enter 1–32 ASCII letters or digits, e.g. `Office2`. Click **Save Name**. If the name is taken, the app appends a number and remembers the address. Recreate your shortcut using the QR code after a change.
 
 Select Bonjour or IP below the QR code. The copy button copies the full URL including http:// and the port. Only the IP address appears when Bonjour is unavailable. Switching addresses may require another login and language selection. If the IP changes, the app tries to restart on the same interface with a new PIN. Guest Wi-Fi may block discovery or direct connections. Use a trusted network. A local name does not authenticate the Mac or encrypt HTTP.
 
-### Launch at login in 1.1.0
+### Launch at login
 
-Launch PengRemote from Applications, click the gear and enable «Запускать при входе в macOS». If approval is pending, click «Настройки автозапуска» and allow PengRemote. This switch applies immediately. Save the network name separately.
+Launch PengRemote from Applications, click the gear and enable **Launch at login**. If approval is pending, click **Login Item Settings** and allow PengRemote. This switch applies immediately. Save the network name separately.
 
-The «Защита PIN» switch is available in settings while the server is running. Click «Сбросить» to restore the Mac name, enable PIN protection and disable launch at login. An existing PIN stays unchanged.
+The **PIN protection** switch is available in settings while the server is running. Click **Reset** to restore the Mac name, enable PIN protection and disable launch at login. An existing PIN stays unchanged.
 
-Stopping the remote keeps the server off across launches until you click «Запустить пульт». Quitting the app leaves the login setting unchanged.
+Stopping the remote keeps the server off across launches until you click **Start Remote**. Quitting the app leaves the login setting unchanged.
 
 ## Project structure
 
@@ -88,7 +89,7 @@ Native build and test files.
 | `macOS/Server.swift` | Network interfaces and HTTP |
 | `macOS/WebSocket.swift` | WebSocket handshake and message framing |
 | `macOS/Remote.swift` | Sessions and command validation |
-| `macOS/InputEvents.swift` | Mouse, keyboard and media events |
+| `macOS/InputEvents.swift` | Mouse, keyboard and media events, input queue |
 | `macOS/Info.plist` | App metadata |
 | `index.html` | Remote layout |
 | `remote.js` | Controls, gestures, sessions and translations |
@@ -112,9 +113,11 @@ The script targets the current Mac architecture, bundles web assets and verifies
 
 ## Access and sessions
 
-Use a trusted network. Pairing and session checks use HTTP. Commands use WebSocket with HTTP fallback. Both transports are unencrypted. Avoid typing passwords and never expose port 8765 to the internet. The QR code contains only the address. Disabling the PIN allows any device on the subnet to control your Mac.
+Use a trusted network. Pairing uses HTTP. Commands and session checks use WebSocket with HTTP fallback. Both transports are unencrypted. Avoid typing passwords and never expose port 8765 to the internet. The QR code contains only the address. Disabling the PIN allows any device on the subnet to control your Mac.
 
-Sessions have no time limit. A ninth login evicts the oldest session. Choose Disconnect from Mac to sign out on one device. To revoke all sessions, click «Новый PIN» (New PIN), toggle PIN protection or stop the server.
+After six incorrect PINs within a minute, pairing from that device is temporarily blocked. All devices together are limited to 30 errors per minute. Other request limits apply to each device separately.
+
+Sessions have no time limit. A ninth login evicts the oldest session. Choose Disconnect from Mac to sign out on one device. To revoke all sessions, click **New PIN**, toggle PIN protection or stop the server.
 
 ## Testing
 
