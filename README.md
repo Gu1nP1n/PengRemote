@@ -85,6 +85,7 @@ macOS 13 или новее, Safari на iPhone или iPad и общая сет�
 | Путь | Назначение |
 |---|---|
 | `scripts/AppIcon.swift` | Сборка скруглённого значка macOS |
+| `scripts/dmg.sh`, `scripts/DiskBackground.swift` | Образ диска и фон его окна |
 | `scripts/release.sh` | Подготовка DMG и ленты обновлений |
 | `Build.command` | Сборка и подпись пакета |
 | `macOS/PengRemote.swift` | Меню, QR-код и разрешения |

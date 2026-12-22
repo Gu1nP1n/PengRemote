@@ -11,13 +11,9 @@ build=$(plutil -extract CFBundleVersion raw macOS/Info.plist)
 ./Build.command
 out=.build/release/$version
 [[ ! -e "$out" ]] || { echo "Папка $out уже есть. Проверьте и уберите её." >&2; exit 1; }
-stage=$(mktemp -d "$PWD/.build/stage.XXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-ditto PengRemote.app "$stage/PengRemote.app"
-ln -s /Applications "$stage/Applications"
 mkdir -p "$out"
 name="PengRemote-$version-macOS-$(uname -m)"
-hdiutil create -quiet -volname PengRemote -srcfolder "$stage" -format UDZO "$out/$name.dmg"
+scripts/dmg.sh PengRemote.app "$out/$name.dmg"
 cp "$notes" "$out/$name.md"
 # Keep earlier versions in the feed.
 if [[ -f docs/appcast.xml ]]; then cp docs/appcast.xml "$out/appcast.xml"; fi
