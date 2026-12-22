@@ -71,6 +71,23 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
         }
     }
     @Published var pin = ""
+    @Published var language = UserDefaults.standard.string(forKey:"macLanguage") ?? "ru" {
+        didSet {
+            UserDefaults.standard.set(language,forKey:"macLanguage")
+            preferencesWindow?.title = t("Настройки PengRemote")
+        }
+    }
+
+    private static let english = Bundle.main.path(forResource:"en",ofType:"lproj").flatMap(Bundle.init(path:))
+
+    func t(_ text: String) -> String {
+        guard language == "en", let bundle = Self.english else { return text }
+        if text.hasPrefix("Ошибка запуска: ") {
+            return t("Ошибка запуска") + text.dropFirst("Ошибка запуска".count)
+        }
+        return bundle.localizedString(forKey:text,value:text,table:nil)
+    }
+
     @Published var message = "Поиск домашней сети…"
     @Published var permitted = false
     @Published var starting = false
@@ -94,7 +111,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
         }
         let content = NSHostingController(rootView:PreferencesView(model:self))
         let window = NSWindow(contentViewController:content)
-        window.title = "Настройки PengRemote"
+        window.title = t("Настройки PengRemote")
         window.styleMask = [.titled,.closable,.miniaturizable]
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -256,7 +273,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
             service.start()
         } catch {
             stop()
-            message = "Ошибка запуска: \(error.localizedDescription)"
+            message = "Ошибка запуска" + ": " + error.localizedDescription
         }
     }
 
@@ -359,14 +376,14 @@ struct RemotePanel: View {
                 Image(systemName:model.qrAddress == url ? "largecircle.fill.circle" : "circle")
                     .foregroundStyle(model.qrAddress == url ? amber : Color.secondary)
                 Text(url).font(.system(size:12,design:.monospaced)).lineLimit(2).fixedSize(horizontal:false,vertical:true).minimumScaleFactor(0.82)
-            }.buttonStyle(.plain).help("Показать QR · " + label)
+            }.buttonStyle(.plain).help(model.t("Показать QR · ") + label)
             Spacer(minLength:0)
             Button {
                 NSPasteboard.general.clearContents()
                 if NSPasteboard.general.setString(url,forType:.string) { copied = url }
                 DispatchQueue.main.asyncAfter(deadline:.now()+2) { if copied == url { copied = "" } }
             } label: { Image(systemName:copied == url ? "checkmark" : "doc.on.doc") }
-            .help("Скопировать " + label)
+            .help(model.t("Скопировать ") + label)
         }
     }
 
@@ -378,18 +395,18 @@ struct RemotePanel: View {
                     Text("PengRemote").font(.title2.bold())
                     HStack(alignment:.firstTextBaseline,spacing:6) {
                         Circle().fill(active ? Color.mint : amber).frame(width:7,height:7)
-                        Text(model.message).font(.callout).fixedSize(horizontal:false,vertical:true)
+                        Text(model.t(model.message)).font(.callout).fixedSize(horizontal:false,vertical:true)
                     }
                 }
                 Spacer()
                 Text("1.1").font(.caption.monospaced()).foregroundStyle(.secondary)
                 Button { model.openPreferences() } label: { Image(systemName:"gearshape") }
-                    .help("Настройки").accessibilityLabel("Настройки")
+                    .help(model.t("Настройки")).accessibilityLabel(model.t("Настройки"))
                     .keyboardShortcut(",",modifiers:.command)
             }
             if model.choices.count > 1 {
-                Picker("Сеть",selection:$model.selected) {
-                    Text("Выбрать").tag(nil as LAN?)
+                Picker(model.t("Сеть"),selection:$model.selected) {
+                    Text(model.t("Выбрать")).tag(nil as LAN?)
                     ForEach(model.choices,id:\.self) { item in
                         Text("\(item.device) · \(item.ip)").tag(Optional(item))
                     }
@@ -400,28 +417,28 @@ struct RemotePanel: View {
                     if let image = model.qr {
                         Image(nsImage:image).interpolation(.none).resizable()
                             .frame(width:116,height:116).padding(14).background(.white,in:RoundedRectangle(cornerRadius:14))
-                            .accessibilityLabel("QR-код адреса пульта")
+                            .accessibilityLabel(model.t("QR-код адреса пульта"))
                     }
                     VStack(alignment:.leading,spacing:10) {
-                        Text(model.qrAddress == model.address ? "QR по IP" : "QR Bonjour").font(.headline)
+                        Text(model.qrAddress == model.address ? model.t("QR по IP") : model.t("QR Bonjour")).font(.headline)
                         if !model.pin.isEmpty {
                             Text(model.pin).font(.system(size:26,weight:.semibold,design:.monospaced))
                                 .tracking(2).foregroundStyle(amber).textSelection(.enabled)
-                            Button("Новый PIN") { model.updatePIN(enabled:true) }
-                                .help("Завершить все сеансы и создать новый PIN")
-                        } else { Label("Без PIN",systemImage:"lock.open").foregroundStyle(amber) }
+                            Button(model.t("Новый PIN")) { model.updatePIN(enabled:true) }
+                                .help(model.t("Завершить все сеансы и создать новый PIN"))
+                        } else { Label(model.t("Без PIN"),systemImage:"lock.open").foregroundStyle(amber) }
                     }
                 }
                 VStack(spacing:6) {
                     if !model.localAddress.isEmpty {
-                        addressRow(model.localAddress,label:"адрес Bonjour")
+                        addressRow(model.localAddress,label:model.t("адрес Bonjour"))
                     }
-                    addressRow(model.address,label:"IP-адрес")
+                    addressRow(model.address,label:model.t("IP-адрес"))
                 }.padding(9).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
                 VStack(alignment:.leading,spacing:6) {
-                    Text("Устройства · \(model.devices.count)").font(.headline)
+                    Text(model.t("Устройства") + " · " + String(model.devices.count)).font(.headline)
                     if model.devices.isEmpty {
-                        Text("Нет подключённых устройств").foregroundStyle(.secondary)
+                        Text(model.t("Нет подключённых устройств")).foregroundStyle(.secondary)
                     } else {
                         ScrollView {
                             VStack(spacing:6) {
@@ -429,12 +446,12 @@ struct RemotePanel: View {
                                     HStack {
                                         Image(systemName:device.name == "iPad" ? "ipad" : device.name == "iPhone" ? "iphone" : "display")
                                         VStack(alignment:.leading) {
-                                            Text("\(device.name) · \(device.address)").font(.callout)
-                                            Text("Активность \(device.lastSeen.formatted(date:.omitted,time:.standard))")
+                                            Text("\(model.t(device.name)) · \(device.address)").font(.callout)
+                                            Text(model.t("Активность") + " " + device.lastSeen.formatted(date:.omitted,time:.standard))
                                                 .font(.caption).foregroundStyle(.secondary)
                                         }
                                         Spacer()
-                                        Button("Отключить") { model.disconnect(device) }.controlSize(.small)
+                                        Button(model.t("Отключить")) { model.disconnect(device) }.controlSize(.small)
                                     }.frame(height:36)
                                 }
                             }
@@ -444,19 +461,19 @@ struct RemotePanel: View {
             }
             Divider()
             if !model.permitted {
-                Label("Нет доступа к управлению Mac",systemImage:"hand.raised").foregroundStyle(amber)
-                Text("Включите PengRemote в разделе «Универсальный доступ». После разрешения приложение перезапустится автоматически.")
+                Label(model.t("Нет доступа к управлению Mac"),systemImage:"hand.raised").foregroundStyle(amber)
+                Text(model.t("Включите PengRemote в разделе «Универсальный доступ». После разрешения приложение перезапустится автоматически."))
                     .font(.callout).fixedSize(horizontal:false,vertical:true)
-                Button(model.waitingForAccess ? "Открыть настройки доступа" : "Запросить доступ") { model.requestAccess() }
+                Button(model.waitingForAccess ? model.t("Открыть настройки доступа") : model.t("Запросить доступ")) { model.requestAccess() }
             }
             HStack {
                 if model.permitted {
-                    Button(active ? "Остановить пульт" : "Запустить пульт") {
+                    Button(active ? model.t("Остановить пульт") : model.t("Запустить пульт")) {
                         model.toggleServer()
                     }.disabled(model.starting || model.selected == nil)
                 }
                 Spacer()
-                Button("Выйти") { NSApp.terminate(nil) }.keyboardShortcut("q")
+                Button(model.t("Выйти")) { NSApp.terminate(nil) }.keyboardShortcut("q")
             }
         }
         .padding(18).frame(width:364).fixedSize(horizontal:false,vertical:true).background(Color(red:0.08,green:0.085,blue:0.095))

@@ -55,6 +55,10 @@ This exception applies only to PengRemote. If macOS reports malware or a damaged
 3. Scan the QR code or open the displayed address in Safari. Type or paste the PIN from your Mac. Pairing starts automatically after the sixth digit.
 4. Tap the sliders icon, then choose «Язык» → English. To save the remote, choose Share → Add to Home Screen in Safari.
 
+### Mac app language
+
+Open the gear menu and choose Русский or English. Russian is the default. The Mac app saves your choice separately from the web remote.
+
 ### Persistent address in 1.1.0
 
 Wait for “QR Bonjour”. The default address uses the Mac name transliterated to Latin letters and digits, e.g. `http://pengremote-macbookair2.local:8765/` for MacBook Air 2. This name is visible on the local network. Click the gear, disable «Использовать имя Mac» and enter 1–32 ASCII letters or digits, e.g. `Office2`. Click «Сохранить» to save. If the name is taken, the app appends a number and remembers the address. Recreate your shortcut using the QR code after a change.
@@ -80,6 +84,7 @@ Native build and test files.
 | `macOS/PengRemote.swift` | Menu, QR code and permissions |
 | `macOS/Bonjour.swift` | Local name registration |
 | `macOS/Preferences.swift` | Mac settings and login item management |
+| `macOS/ru.lproj/`, `macOS/en.lproj/` | Mac app translations and system permission descriptions |
 | `macOS/Server.swift` | Network interfaces and HTTP |
 | `macOS/WebSocket.swift` | WebSocket handshake and message framing |
 | `macOS/Remote.swift` | Sessions and command validation |
