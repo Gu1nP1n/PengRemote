@@ -20,6 +20,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
     @Published var localAddress = ""
     @Published var qrAddress = ""
     private let bonjour = Bonjour()
+    let updates = Updates()
     @Published private(set) var customSuffix = UserDefaults.standard.string(forKey:"customBonjourSuffix") ?? ""
     private var advertisedSuffix = ""
 
@@ -181,6 +182,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
             name:NSWorkspace.didWakeNotification,object:nil)
         waitingForNetwork = !manuallyStopped
         refresh()
+        updates.start()
         let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         item = status
         status.button?.image = NSImage(systemSymbolName:"rectangle.and.hand.point.up.left",accessibilityDescription:"PengRemote")
@@ -189,7 +191,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
         status.button?.action = #selector(togglePanel)
         panel.behavior = .transient
         panel.animates = false
-        panel.contentViewController = NSHostingController(rootView:RemotePanel(model:self))
+        panel.contentViewController = NSHostingController(rootView:RemotePanel(model:self,updates:updates))
         DispatchQueue.main.asyncAfter(deadline:.now()+0.25) { self.openPanel() }
         timer = Timer.scheduledTimer(withTimeInterval:3,repeats:true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
@@ -377,6 +379,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
 
 struct RemotePanel: View {
     @ObservedObject var model: Controller
+    @ObservedObject var updates: Updates
     @State private var copied = ""
     private var active: Bool { !model.address.isEmpty }
     private let amber = Color(red:1,green:0.73,blue:0.3)
@@ -499,6 +502,13 @@ struct RemotePanel: View {
                 }
             }
             Divider()
+            if case .available(let version) = updates.outcome {
+                HStack {
+                    Label(model.t("Доступна версия") + " " + version,systemImage:"arrow.down.circle").foregroundStyle(amber)
+                    Spacer()
+                    Button(model.t("Обновить")) { updates.check() }.controlSize(.small).disabled(!updates.canCheck)
+                }
+            }
             if !model.permitted {
                 Label(model.t("Нет доступа к управлению Mac"),systemImage:"hand.raised").foregroundStyle(amber)
                 Text(model.t("Включите PengRemote в разделе «Универсальный доступ». После разрешения приложение перезапустится автоматически."))

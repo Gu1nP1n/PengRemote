@@ -74,6 +74,12 @@ The **PIN protection** switch is available in settings while the server is runni
 
 Stopping the remote keeps the server off across launches until you click **Start Remote**. Quitting the app leaves the login setting unchanged.
 
+### Updates
+
+Click the gear and find Updates. **Check for Updates** is always available. Daily checks run only with your consent. Automatic installation is a separate setting and is off by default. A line in the PengRemote panel announces a new version. An update downloaded automatically installs when you quit the app and never interrupts control.
+
+Updates come from GitHub, and their digital signature is verified before installation. Apart from update checks, the app does not use the internet and the remote works only on your local network. Version 1.0.1 cannot update itself, so download the new version manually once. Manual installation also remains available if an update fails.
+
 ## Project structure
 
 Native build and test files.
@@ -85,6 +91,7 @@ Native build and test files.
 | `macOS/PengRemote.swift` | Menu, QR code and permissions |
 | `macOS/Bonjour.swift` | Local name registration |
 | `macOS/Preferences.swift` | Mac settings and login item management |
+| `macOS/Updates.swift` | Update checks and installation |
 | `macOS/ru.lproj/`, `macOS/en.lproj/` | Mac app translations and system permission descriptions |
 | `macOS/Server.swift` | Network interfaces and HTTP |
 | `macOS/WebSocket.swift` | WebSocket handshake and message framing |
@@ -109,7 +116,7 @@ Install Command Line Tools with `xcode-select --install` if needed. Quit PengRem
 open PengRemote.app
 ```
 
-The script targets the current Mac architecture, bundles web assets, signs the app and verifies the signature. Without the author’s certificate in your keychain it falls back to an ad hoc signature. macOS then treats every build as a new app and you need to grant access again. Set `PENG_SIGN_IDENTITY` to use your own code signing certificate. After verification, the new bundle replaces PengRemote.app in the project root. Temporary build files are removed automatically. After editing web assets, rebuild and refresh Safari.
+The first build downloads [Sparkle](https://sparkle-project.org) and verifies its checksum, which requires internet access. The script targets the current Mac architecture, bundles web assets, signs the app and verifies the signature. Without the author’s certificate in your keychain it falls back to an ad hoc signature. macOS then treats every build as a new app and you need to grant access again. Set `PENG_SIGN_IDENTITY` to use your own code signing certificate. After verification, the new bundle replaces PengRemote.app in the project root. Temporary build files are removed automatically. After editing web assets, rebuild and refresh Safari.
 
 ## Access and sessions
 

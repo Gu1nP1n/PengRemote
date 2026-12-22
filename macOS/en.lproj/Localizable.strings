@@ -57,3 +57,16 @@
 "Язык приложения" = "App language";
 "Браузер" = "Browser";
 "QR Bonjour" = "Bonjour QR code";
+"Обновления" = "Updates";
+"Обновить" = "Update";
+"Проверить обновления" = "Check for Updates";
+"Версия" = "Version";
+"Доступна версия" = "Available version";
+"Установлена последняя версия" = "Up to date";
+"Не удалось проверить обновления" = "Could not check for updates";
+"Проверок ещё не было" = "Never checked";
+"Последняя проверка" = "Last checked";
+"Проверять раз в сутки" = "Check daily";
+"Устанавливать автоматически" = "Install automatically";
+"Установка произойдёт при выходе из PengRemote и не прервёт управление." = "Updates install when you quit PengRemote and never interrupt control.";
+"Новая версия не поддерживает этот Mac" = "The new version does not support this Mac";

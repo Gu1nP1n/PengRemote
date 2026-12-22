@@ -12,6 +12,10 @@
   <key>CFBundleVersion</key><string>123</string>
   <key>CFBundleShortVersionString</key><string>1.1.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>SUFeedURL</key><string>https://gu1np1n.github.io/PengRemote/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>JbL/qB7+WCh9AGN8+S/K8XQkH+DVpkWLkBFLAIYnCgk=</string>
+  <key>SURequireSignedFeed</key><true/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Подключение пульта iPhone или iPad к этому Mac по домашней сети.</string>

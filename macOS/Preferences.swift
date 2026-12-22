@@ -127,6 +127,7 @@ struct PreferencesView: View {
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(9)
             }
+            UpdatesView(model:model,updates:model.updates)
             HStack {
                 Button(model.t("Сбросить")) { applyName(reset:true) }
                 .help(model.t("Вернуть имя Mac, включить PIN и выключить автозапуск"))
