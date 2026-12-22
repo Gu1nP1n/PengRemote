@@ -6,7 +6,7 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <sparkle:bundleIdentifier>local.pengremote.PengRemote</sparkle:bundleIdentifier>
         <item>
             <title>1.1.0</title>
-            <pubDate>Tue, 22 Dec 2026 20:56:10 +0300</pubDate>
+            <pubDate>Tue, 22 Dec 2026 21:13:32 +0300</pubDate>
             <link>https://github.com/Gu1nP1n/PengRemote</link>
             <sparkle:version>123</sparkle:version>
             <sparkle:shortVersionString>1.1.0</sparkle:shortVersionString>
@@ -28,10 +28,10 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 - In-app updates.
 - When moving from 1.0.1, grant Accessibility access once more: click Request Access.
 ]]></description>
-            <enclosure url="https://github.com/Gu1nP1n/PengRemote/releases/download/v1.1.0/PengRemote-1.1.0-macOS-arm64.dmg" length="3111100" type="application/octet-stream" sparkle:edSignature="yA2g4EA98iQNz5J+lw4aD+6DMKPzVQCA1gDG8snBQHnVezUqee61zyQY22MMT/64qjBLQX+fB7wjW8WJEUm6Dw=="></enclosure>
+            <enclosure url="https://github.com/Gu1nP1n/PengRemote/releases/download/v1.1.0/PengRemote-1.1.0-macOS-arm64.dmg" length="4627012" type="application/octet-stream" sparkle:edSignature="dxmbqFashelCb1Bi3xzYNv/fd42X6LQfoGDqU8+6ASau162xoC3M1Z2UtF7gLPKcUSTW4dyU4UyK8ZKqRokuBg=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Pi5nAnUQs10m4pIhL8tS8wzdKjCKqOGaDdYH0tZBILzA0X/YdbtzQiMqro5Hpvzo8PwyYSzKBrywvTlwn6i3Cg==
+edSignature: yhyh4OEpf7UUnTWPrVrzrCVfCHwlhgdwmikeOhoEEgVbd+2ecXjg3sq/bo0Y2gyEKWTBcyFASuDUogWyW/bjDg==
 length: 2470
 -->
