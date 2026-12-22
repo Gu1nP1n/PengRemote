@@ -89,6 +89,34 @@ struct NativeTests {
 
     static func main() throws {
         try checkInput()
+        for good in ["Office2","42","a",String(repeating:"Z",count:32)] { precondition(Bonjour.valid(good)) }
+        for bad in ["","Кухня","a b","a-b","test.local","a_1","a\n","２",String(repeating:"z",count:33)] {
+            precondition(!Bonjour.valid(bad))
+        }
+        precondition(Bonjour.defaultSuffix("MacBook Air 2") == "macbookair2")
+        precondition(Bonjour.defaultSuffix("Мак 42") == "mak42")
+        precondition(Bonjour.defaultSuffix("🎧") == "mac")
+        let first = "pengremote-office2.local"
+        let secondName = "pengremote-office2-2.local"
+        let options = Bonjour.candidates(suffix:"Office2",preferred:"pengremote-a31f82c4.local",local:nil)
+        precondition(options.first == first && options[1] == secondName && Set(options).count == 10)
+        precondition(Bonjour.candidates(suffix:"Office2",preferred:secondName,local:nil).first == secondName)
+        precondition(Bonjour.candidates(suffix:"Office2",preferred:first,local:"PengRemote-Office2").first == secondName)
+        precondition(Bonjour.candidates(suffix:"other",preferred:first,local:nil).first == "pengremote-other.local")
+        let ip = "127.0.0.1:8765", alias = first + ":8765"
+        precondition(!Server.accepts(host:secondName + ":8765",ip:ip,alias:alias,origin:nil,post:false))
+        for target in [ip,alias] {
+            precondition(Server.accepts(host:target,ip:ip,alias:alias,origin:"http://" + target,post:true))
+        }
+        for wrong in [ip,"other.local:8765",first + ":9999"] {
+            precondition(!Server.accepts(host:alias,ip:ip,alias:alias,origin:"http://" + wrong,post:true))
+        }
+        precondition(!Server.accepts(host:alias,ip:ip,alias:nil,origin:nil,post:false))
+        precondition(!Server.accepts(host:"other.local:8765",ip:ip,alias:alias,origin:nil,post:false))
+        let failed = Bonjour()
+        var fallback = false
+        failed.start(device:"nonexistent-interface",ip:"127.0.0.1",suffix:"Office2",preferred:nil) { fallback = $0 == nil }
+        precondition(fallback)
         let local = LAN(device:"lo0",ip:"127.0.0.1",mask:UInt32(0xff000000).bigEndian)
         precondition(local.contains(IPv4Address("127.0.0.1")!))
         precondition(!local.contains(IPv4Address("192.168.1.1")!))

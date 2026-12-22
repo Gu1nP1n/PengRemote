@@ -55,6 +55,12 @@ This exception applies only to PengRemote. If macOS reports malware or a damaged
 3. Scan the QR code or open the displayed address in Safari. Type or paste the PIN from your Mac. Pairing starts automatically after the sixth digit.
 4. Tap the sliders icon, then choose «Язык» → English. To save the remote, choose Share → Add to Home Screen in Safari.
 
+### Persistent address in 1.1.0
+
+Wait for “QR Bonjour”. The default address uses the Mac name transliterated to Latin letters and digits, e.g. `http://pengremote-macbookair2.local:8765/` for MacBook Air 2. This name is visible on the local network. Click the pencil, disable «Использовать имя Mac» and enter 1–32 ASCII letters or digits, e.g. `Office2`. Click «Сохранить» to save. If the name is taken, the app appends a number and remembers the address. Recreate your shortcut using the QR code after a change.
+
+Select an address row to switch the QR code. Use the IP address if Bonjour is unavailable. Switching addresses may require another login and language selection. If the IP changes, the app tries to restart on the same interface with a new PIN. Guest Wi-Fi may block discovery or direct connections. Use a trusted network. A local name does not authenticate the Mac or encrypt HTTP.
+
 ## Project structure
 
 Native build and test files.
@@ -64,6 +70,7 @@ Native build and test files.
 | `scripts/AppIcon.swift` | Generate the rounded macOS app icon |
 | `Build.command` | Bundle creation and local signing |
 | `macOS/PengRemote.swift` | Menu, QR code and permissions |
+| `macOS/Bonjour.swift` | Local name registration |
 | `macOS/Server.swift` | Network interfaces and HTTP |
 | `macOS/Remote.swift` | Sessions and command validation |
 | `macOS/InputEvents.swift` | Mouse, keyboard and media events |
@@ -100,7 +107,7 @@ Run from the project root. Browser client tests require Node.js. Swift tests use
 
 ```sh
 mkdir -p .build
-swiftc macOS/InputEvents.swift macOS/Remote.swift macOS/Server.swift tests/NativeTests.swift -o .build/test-native
+swiftc macOS/Bonjour.swift macOS/InputEvents.swift macOS/Remote.swift macOS/Server.swift tests/NativeTests.swift -o .build/test-native
 .build/test-native
 node --test tests/test_pad.js
 ```

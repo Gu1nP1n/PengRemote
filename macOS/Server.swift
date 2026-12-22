@@ -52,6 +52,20 @@ final class Server {
     private var timer: DispatchSourceTimer?
     private var running = false
     private var host = ""
+    private var alias: String?
+
+    func setBonjourName(_ name: String?) {
+        queue.sync {
+            guard running, let port = listener.port else { return }
+            alias = name.map { "\($0):\(port.rawValue)" }
+        }
+    }
+
+    static func accepts(host: String?, ip: String, alias: String?, origin: String?, post: Bool) -> Bool {
+        guard let host, !host.isEmpty, host == ip || host == alias else { return false }
+        return !post || origin == "http://" + host
+    }
+
     var state: ((Result<String,Error>) -> Void)?
 
     init(lan: LAN, pin: String, assets: URL, port: UInt16 = 8765, simulate: Bool = false) throws {
@@ -120,6 +134,7 @@ final class Server {
     func stop() { queue.sync { shutdown() } }
     private func shutdown() {
         running = false
+        alias = nil
         timer?.cancel()
         timer = nil
         listener.cancel()
@@ -165,14 +180,16 @@ final class Server {
             guard !name.isEmpty, !name.contains(where:{$0.isWhitespace}), headers[name] == nil else { throw Invalid.request }
             headers[name] = line[line.index(after:colon)...].trimmingCharacters(in:.whitespaces)
         }
-        guard headers["host"] == host, headers["transfer-encoding"] == nil else { return Reply(403,"Неверный адрес") }
+        guard Self.accepts(host:headers["host"]?.lowercased(),ip:host,alias:alias,
+                           origin:headers["origin"],post:first[0] == "POST"),
+              headers["transfer-encoding"] == nil else { return Reply(403,"Неверный адрес") }
         let path = String(first[1])
         let body = data[marker.upperBound...]
         if first[0] == "GET" || first[0] == "HEAD" {
             guard body.isEmpty, headers["content-length"] == nil || headers["content-length"] == "0" else { throw Invalid.request }
             return remote.handle(path,nil)
         }
-        guard first[0] == "POST", headers["origin"] == "http://" + host,
+        guard first[0] == "POST",
               headers["content-type"]?.lowercased().split(separator:";").first == "application/json" else {
             return Reply(403,"Недопустимый источник")
         }
