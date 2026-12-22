@@ -85,6 +85,7 @@ macOS 13 или новее, Safari на iPhone или iPad и общая сет�
 | Путь | Назначение |
 |---|---|
 | `scripts/AppIcon.swift` | Сборка скруглённого значка macOS |
+| `scripts/release.sh` | Подготовка DMG и ленты обновлений |
 | `Build.command` | Сборка и подпись пакета |
 | `macOS/PengRemote.swift` | Меню, QR-код и разрешения |
 | `macOS/Bonjour.swift` | Регистрация имени в локальной сети |

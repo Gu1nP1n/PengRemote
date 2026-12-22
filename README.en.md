@@ -87,6 +87,7 @@ Native build and test files.
 | Path | Purpose |
 |---|---|
 | `scripts/AppIcon.swift` | Generate the rounded macOS app icon |
+| `scripts/release.sh` | DMG and update feed preparation |
 | `Build.command` | Bundle creation and signing |
 | `macOS/PengRemote.swift` | Menu, QR code and permissions |
 | `macOS/Bonjour.swift` | Local name registration |
