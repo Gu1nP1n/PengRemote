@@ -248,6 +248,10 @@ final class Remote {
             dragOwner = token
             dragLimit = now + 0.9
         } else { dragOwner = nil }
+        if cmd == "move" || cmd == "drag", let x = Int(job.args[1]), let y = Int(job.args[2]) {
+            player.glide(cmd == "drag" ? .leftMouseDragged : .mouseMoved,x:x,y:y)
+            return job.reply(Reply(200,"OK"))
+        }
         guard let sequence = try? player.sequence(job.args) else {
             release()
             return job.reply(Reply(400,"Проверьте данные запроса"))

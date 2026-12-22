@@ -110,9 +110,36 @@ struct NativeTests {
         }
     }
 
+    // Gliding must keep the exact distance, and a click must land where the motion ends.
+    static func checkGlide() throws {
+        let queue = DispatchQueue(label:"test.glide",qos:.userInteractive)
+        let player = InputPlayer(queue:queue,simulate:true)
+        var events = [CGEvent]()
+        player.posted = { events.append($0) }
+        func total(_ field: CGEventField) -> Int64 { events.reduce(0) { $0 + $1.getIntegerValueField(field) } }
+        queue.sync { player.glide(.mouseMoved,x:40,y:-21); player.glide(.mouseMoved,x:3,y:1) }
+        Thread.sleep(forTimeInterval:0.2)
+        queue.sync {
+            precondition(events.count > 4 && events.allSatisfy { $0.type == .mouseMoved })
+            precondition(total(.mouseEventDeltaX) == 43 && total(.mouseEventDeltaY) == -20)
+            precondition(events.allSatisfy { $0.getIntegerValueField(.mouseEventDeltaX) >= 0 })
+            events.removeAll()
+        }
+        try queue.sync {
+            player.glide(.leftMouseDragged,x:-120,y:7)
+            precondition(events.count == 1)
+            let end = try player.sequence(["dragEnd"])
+            precondition(events.count == 2 && total(.mouseEventDeltaX) == -120 && total(.mouseEventDeltaY) == 7)
+            precondition(end.events[0].type == .leftMouseUp && end.events[0].location == events[1].location)
+        }
+        Thread.sleep(forTimeInterval:0.05)
+        queue.sync { precondition(events.count == 2) }
+    }
+
     static func main() throws {
         try checkInput()
         try checkInterruption()
+        try checkGlide()
         for good in ["Office2","42","a",String(repeating:"Z",count:32)] { precondition(Bonjour.valid(good)) }
         for bad in ["","Кухня","a b","a-b","test.local","a_1","a\n","２",String(repeating:"z",count:33)] {
             precondition(!Bonjour.valid(bad))

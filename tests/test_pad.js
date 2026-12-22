@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 
-function setup(signedIn=true, visualViewport, stallFirst=false, WebSocket, performance) {
+function setup(signedIn=true, visualViewport, stallFirst=false, WebSocket, performance, stored={acceleration:'off'}) {
   const elements = {}, requests = [], bodies = [], listeners = {};
   const get = id => elements[id] ??= {children:[],addEventListener:(name,fn)=>{listeners[name]=fn;}, style:{}, dataset:{}, getBoundingClientRect:()=>({left:0,top:0}), setPointerCapture() {}, setSelectionRange() {}, setAttribute() {}, focus() {}, querySelectorAll:()=>[]};
   get('digits').children = Array.from({length:6},()=>({
@@ -17,7 +17,7 @@ function setup(signedIn=true, visualViewport, stallFirst=false, WebSocket, perfo
   const document = {documentElement:{},createElement:()=>({}),getElementById:get, querySelectorAll:q=>q.startsWith('body') ? [] : [button],
     addEventListener:(name, fn) => {listeners[name] = fn;}};
   vm.runInNewContext(source, {
-    document, crypto:require('node:crypto').webcrypto, window:{performance,WebSocket,location:{host:"test.local:8765"},visualViewport,addEventListener:(name,fn)=>{listeners[name]=fn;},scrollTo() {}}, sessionStorage:{getItem:()=>signedIn,setItem(){},removeItem(){}},
+    document, crypto:require('node:crypto').webcrypto, window:{performance,WebSocket,location:{host:"test.local:8765"},visualViewport,addEventListener:(name,fn)=>{listeners[name]=fn;},scrollTo() {}}, localStorage:{getItem:key=>stored[key] ?? null,setItem(key,value){stored[key]=value;}}, sessionStorage:{getItem:()=>signedIn,setItem(){},removeItem(){}},
     setInterval(fn,ms) {if(ms===17)listeners.frame=fn;}, clearInterval() {}, setTimeout, clearTimeout, AbortController,
     fetch:async (_, options) => {
       bodies.push(JSON.parse(options.body)); requests.push(bodies.at(-1).cmd);
@@ -491,4 +491,26 @@ test('first WebSocket motion skips the timer and rapid samples are combined', as
   assert.deepEqual(sent.map(r=>r.x),[20,24]);
   for (const _ of sent) ws.onmessage({data:'[200,{"result":"OK"}]'});
   await tick();
+});
+
+test('pointer acceleration is optional, precise when slow and farther when fast', async () => {
+  const travel = async (enabled, step) => {
+    const stored = {};
+    const {pad, get, bodies} = setup(true,undefined,false,undefined,undefined,stored);
+    assert.equal(get('acceleration').checked,true);
+    get('acceleration').checked = enabled;
+    get('acceleration').onchange();
+    assert.equal(setup(true,undefined,false,undefined,undefined,stored).get('acceleration').checked,enabled);
+    pad.onpointerdown({...touch(0),timeStamp:0});
+    for (let i=1;i<=30;i++) pad.onpointermove({...touch(i*step),timeStamp:i*16});
+    pad.onpointerup({...touch(30*step),timeStamp:496});
+    for (let i=0;i<20;i++) await tick();
+    return bodies.reduce((sum,b) => sum+b.x,0) / (30*step);
+  };
+  assert.equal(await travel(false,1),2);
+  assert.equal(await travel(false,12),2);
+  const slow = await travel(true,1), usual = await travel(true,8), fast = await travel(true,14);
+  assert.ok(slow < 1.4,String(slow));
+  assert.ok(usual > 1.7 && usual < 2.4,String(usual));
+  assert.ok(fast > usual,String(fast));
 });

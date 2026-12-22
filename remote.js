@@ -16,6 +16,22 @@ $('speed').oninput = () => {
   setSpeed($('speed').value);
   try { localStorage.setItem('speed', String(speed)); } catch {}
 };
+let accelerated = true, velocity = 0, movedAt;
+try { accelerated = localStorage.getItem('acceleration') !== 'off'; } catch {}
+$('acceleration').checked = accelerated;
+$('acceleration').onchange = () => {
+  accelerated = $('acceleration').checked;
+  try { localStorage.setItem('acceleration', accelerated ? 'on' : 'off'); } catch {}
+};
+// Slow fingers move the pointer at 0.5 of the chosen speed, a usual pace keeps it, fast swipes approach 2.2.
+function gain(distance, time) {
+  const elapsed = Math.max(4, Math.min(100, time - movedAt || 16));
+  movedAt = time;
+  // Average out uneven touch timing.
+  velocity = velocity*.6 + distance/elapsed*.4;
+  const v = velocity ** 1.2;
+  return accelerated ? .5 + 1.7*v/(v+1) : 1;
+}
 function clearGesture() {
   clearTimeout(motionTimer);
   motionTimer = motionStart = undefined;
@@ -191,6 +207,8 @@ const english = {
   "Настройки": "Settings",
   "Готово": "Done",
   "Скорость курсора ": "Pointer speed ",
+  "Ускорение курсора": "Pointer acceleration",
+  "Медленное движение точнее, быстрое ведёт дальше.": "Slow moves are more precise, fast moves go further.",
   "Жесты": "Gestures",
   "Один палец": "One finger",
   "Тап для клика. Двойной тап с удержанием для перетаскивания.": "Tap to click. Double-tap and hold to drag.",
@@ -649,6 +667,8 @@ pad.onpointerdown = e => {
   }
   if (points.size === 1 && motion === 'scroll' && (dx || dy)) flush();
   dx = dy = 0;
+  velocity = 0;
+  movedAt = e.timeStamp;
   movedFingers.clear();
   start = last = geometry();
   if (points.size === 1) {
@@ -709,7 +729,8 @@ pad.onpointermove = e => {
     tapOK = false;
     if (second) beginDrag();
   }
-  const scale = mode === 'scroll' ? 1.5 : 2*speed;
+  const scale = mode === 'scroll' ? 1.5 :
+    2*speed*gain(Math.hypot(now.x-last.x,now.y-last.y),e.timeStamp);
   // Bound what a stall can accumulate to fit the queue.
   dx = Math.max(-900,Math.min(900,dx + (now.x-last.x)*scale));
   dy = Math.max(-900,Math.min(900,dy + (now.y-last.y)*scale));

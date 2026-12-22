@@ -119,7 +119,7 @@ struct MacInput {
         return event
     }
 
-    static func events(_ args: [String]) throws -> [CGEvent] {
+    static func events(_ args: [String], at position: CGPoint? = nil) throws -> [CGEvent] {
         guard let command = args.first else { throw InputError.invalid }
         if command == "text" || command == "key" { return try keyboard(args) }
         let keys = ["back": kVK_LeftArrow, "forward": kVK_RightArrow,
@@ -170,7 +170,7 @@ struct MacInput {
                 return try checked(event?.cgEvent)
             }
         }
-        let point = try checked(CGEvent(source: nil)).location
+        let point = try position ?? checked(CGEvent(source: nil)).location
         let types: [CGEventType]
         switch command {
         case "move", "drag", "scroll":
@@ -223,8 +223,60 @@ final class InputPlayer {
     var busy: Bool { current != nil }
     var allowed: Bool { simulate || CGPreflightPostEventAccess() }
 
+    // Wi-Fi delivers motion unevenly. Spread each delta over short steps to hide the gaps.
+    private var glideType = CGEventType.mouseMoved
+    private var restX = 0, restY = 0
+    private var glideTimer: DispatchSourceTimer?
+    // The system may report the previous position right after an event has been posted.
+    private var last: (point: CGPoint, time: TimeInterval)?
+    private var position: CGPoint? {
+        guard let last, ProcessInfo.processInfo.systemUptime - last.time < 0.1 else { return nil }
+        return last.point
+    }
+
+    func glide(_ type: CGEventType, x: Int, y: Int) {
+        if type != glideType { settle() }
+        glideType = type
+        restX += x
+        restY += y
+        guard glideTimer == nil else { return }
+        advance()
+        guard restX != 0 || restY != 0 else { return }
+        let timer = DispatchSource.makeTimerSource(flags:.strict,queue:queue)
+        timer.schedule(deadline:.now()+0.004,repeating:0.004,leeway:.nanoseconds(0))
+        timer.setEventHandler { [weak self] in self?.advance() }
+        glideTimer = timer
+        timer.resume()
+    }
+
+    private func advance() {
+        func share(_ rest: Int) -> Int { abs(rest) <= 1 ? rest : rest * 3 / 10 == 0 ? rest.signum() : rest * 3 / 10 }
+        shift(share(restX),share(restY))
+        if restX == 0 && restY == 0 {
+            glideTimer?.cancel()
+            glideTimer = nil
+        }
+    }
+
+    private func shift(_ x: Int, _ y: Int) {
+        restX -= x
+        restY -= y
+        guard x != 0 || y != 0, let origin = position ?? CGEvent(source:nil)?.location,
+              let event = try? MacInput.pointer(glideType,from:origin,x:x,y:y) else { return }
+        post(event)
+        last = (event.location,ProcessInfo.processInfo.systemUptime)
+    }
+
+    // Finish the motion at once, so that a click lands where the finger stopped.
+    func settle() {
+        glideTimer?.cancel()
+        glideTimer = nil
+        shift(restX,restY)
+    }
+
     func sequence(_ args: [String]) throws -> Sequence {
-        let events = try MacInput.events(args)
+        settle()
+        let events = try MacInput.events(args,at:position)
         let text = args.first == "text"
         let mouse = events.count <= 2 && events.first?.type != .keyDown && events.first?.type.rawValue != 14
         let pause: DispatchTimeInterval? = mouse ? nil : .milliseconds(text ? 1 : events.count > 2 ? 18 : 35)
@@ -262,6 +314,7 @@ final class InputPlayer {
 
     // Never leave a key or modifier pressed. Unsent text is dropped.
     func finish() {
+        settle()
         guard let sequence = current else { return }
         let end = sequence.text ? index + index % 2 : sequence.events.count
         sequence.events[index..<end].forEach(post)
