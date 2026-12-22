@@ -38,11 +38,17 @@ struct LAN: Hashable {
 
 private final class Client {
     let connection: NWConnection
+    let address: IPv4Address
+    var active = false
+    var lastActive = ProcessInfo.processInfo.systemUptime
     var buffer = Data()
     var socket: WebSocket?
     var authority = ""
     var deadline = ProcessInfo.processInfo.systemUptime + 5
-    init(_ connection: NWConnection) { self.connection = connection }
+    init(_ connection: NWConnection, _ address: IPv4Address) {
+        self.connection = connection
+        self.address = address
+    }
 }
 
 final class Server {
@@ -82,7 +88,7 @@ final class Server {
 
     init(lan: LAN, pin: String, assets: URL, port: UInt16 = 8765, simulate: Bool = false) throws {
         self.lan = lan
-        remote = try Remote(pin:pin,assets:assets,simulate:simulate)
+        remote = try Remote(pin:pin,assets:assets,queue:queue,simulate:simulate)
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let config = NWParameters(tls:nil,tcp:tcp)
@@ -108,12 +114,12 @@ final class Server {
                 }
             }
             listener.newConnectionHandler = { [weak self] connection in
-                guard let self, self.running, !self.host.isEmpty, self.clients.count < 12,
-                      case .hostPort(.ipv4(let ip),_) = connection.endpoint, self.lan.contains(ip) else {
+                guard let self, self.running, !self.host.isEmpty,
+                      case .hostPort(.ipv4(let ip),_) = connection.endpoint, self.lan.contains(ip), self.makeRoom(for:ip) else {
                     connection.cancel()
                     return
                 }
-                let client = Client(connection)
+                let client = Client(connection,ip)
                 self.clients[ObjectIdentifier(client)] = client
                 connection.start(queue:self.queue)
                 self.receive(client)
@@ -155,6 +161,16 @@ final class Server {
         remote.reset(pin:"")
         updateActivity()
     }
+    // A browser keeps several idle connections open. Replace the oldest one instead of refusing a new page.
+    private func makeRoom(for address: IPv4Address) -> Bool {
+        let own = clients.values.filter { $0.address == address }
+        let crowd = own.count >= 12 ? own : clients.count >= 64 ? Array(clients.values) : []
+        guard !crowd.isEmpty else { return true }
+        guard let idle = crowd.filter({ $0.socket == nil && !$0.active }).min(by:{ $0.lastActive < $1.lastActive }) else { return false }
+        close(idle)
+        return true
+    }
+
     private func close(_ client: Client) {
         clients.removeValue(forKey:ObjectIdentifier(client))
         client.connection.cancel()
@@ -165,6 +181,7 @@ final class Server {
             guard let self, let client, self.running, self.clients[ObjectIdentifier(client)] != nil else { return }
             guard error == nil, let data, !data.isEmpty else { self.close(client); return }
             if client.buffer.isEmpty && client.socket == nil { client.deadline = ProcessInfo.processInfo.systemUptime + 5 }
+            client.lastActive = ProcessInfo.processInfo.systemUptime
             client.buffer.append(data)
             if client.socket != nil {
                 self.readSocket(client)
@@ -178,16 +195,22 @@ final class Server {
             }
             guard client.buffer.count <= 16384 else { self.close(client); return }
             do {
-                if let reply = try self.parse(client.buffer, client) {
-                    if reply.code == 101 {
-                        client.buffer.removeAll()
-                        client.socket = WebSocket()
-                        self.writeSocket(reply.body,client)
-                        return
-                    }
+                switch try self.parse(client.buffer, client) {
+                case .partial:
+                    if done { self.close(client) } else { self.receive(client) }
+                case .upgrade(let handshake):
+                    client.buffer.removeAll()
+                    client.socket = WebSocket()
+                    self.writeSocket(handshake,client)
+                case .reply(let reply):
                     self.send(reply,to:client,finish:done || reply.code >= 400)
-                } else if done { self.close(client) }
-                else { self.receive(client) }
+                case .post(let path, let body, let device):
+                    client.active = true
+                    self.remote.handle(path,body,device:device,address:client.address.debugDescription) { [weak self,weak client] reply in
+                        guard let self, let client else { return }
+                        self.send(reply,to:client,finish:done || reply.code >= 400)
+                    }
+                }
             } catch { self.send(Reply(400,"Некорректный запрос"),to:client,finish:true) }
         }
     }
@@ -201,9 +224,11 @@ final class Server {
             case .close: writeSocket(WebSocket.frame(Data(),opcode:8),client,finish:true)
             case .ping(let data): writeSocket(WebSocket.frame(data,opcode:10),client)
             case .text(let body):
-                let reply = remote.handle("/command",body)
-                let envelope = Data("[\(reply.code),0,".utf8) + reply.body + Data("]".utf8)
-                writeSocket(WebSocket.frame(envelope),client,finish:reply.code == 403 || reply.code == 429)
+                remote.handle("/command",body,address:client.address.debugDescription) { [weak self,weak client] reply in
+                    guard let self, let client else { return }
+                    let envelope = Data("[\(reply.code),".utf8) + reply.body + Data("]".utf8)
+                    self.writeSocket(WebSocket.frame(envelope),client,finish:reply.code == 403 || reply.code == 429)
+                }
             }
         } catch { close(client) }
     }
@@ -219,10 +244,11 @@ final class Server {
 
     // One bounded HTTP/1.1 request at a time. No chunked transfers or pipelining.
     private enum Invalid: Error { case request }
-    private func parse(_ data: Data, _ client: Client) throws -> Reply? {
+    private enum Request { case partial, upgrade(Data), reply(Reply), post(String,Data,String) }
+    private func parse(_ data: Data, _ client: Client) throws -> Request {
         guard let marker = data.range(of:Data("\r\n\r\n".utf8)) else {
             if data.count > 12288 { throw Invalid.request }
-            return nil
+            return .partial
         }
         guard marker.lowerBound <= 12288,
               let head = String(data:data[..<marker.lowerBound],encoding:.utf8) else { throw Invalid.request }
@@ -238,7 +264,7 @@ final class Server {
         }
         guard Self.accepts(host:headers["host"]?.lowercased(),ip:host,alias:alias,
                            origin:headers["origin"],post:first[0] == "POST"),
-              headers["transfer-encoding"] == nil else { return Reply(403,"Неверный адрес") }
+              headers["transfer-encoding"] == nil else { return .reply(Reply(403,"Неверный адрес")) }
         let path = String(first[1])
         let body = data[marker.upperBound...]
         if first[0] == "GET" || first[0] == "HEAD" {
@@ -246,19 +272,18 @@ final class Server {
             client.authority = headers["host"]?.lowercased() ?? ""
             if path == "/ws" {
                 guard first[0] == "GET", headers["origin"] == "http://" + client.authority,
-                      let handshake = WebSocket.handshake(headers) else { return Reply(403,"Недопустимый источник") }
-                return Reply(101,"",handshake)
+                      let handshake = WebSocket.handshake(headers) else { return .reply(Reply(403,"Недопустимый источник")) }
+                return .upgrade(handshake)
             }
-            return remote.handle(path,nil)
+            return .reply(remote.file(path))
         }
         guard first[0] == "POST",
               headers["content-type"]?.lowercased().split(separator:";").first == "application/json" else {
-            return Reply(403,"Недопустимый источник")
+            return .reply(Reply(403,"Недопустимый источник"))
         }
         guard let raw = headers["content-length"], raw.allSatisfy({$0.isNumber}),
               let length = Int(raw), (1...4095).contains(length), body.count <= length else { throw Invalid.request }
-        if body.count < length { return nil }
-        guard case .hostPort(.ipv4(let ip),_) = client.connection.endpoint else { throw Invalid.request }
+        if body.count < length { return .partial }
         let agent = headers["user-agent"] ?? ""
         let device: String
         if headers["x-peng-device"] == "iPad" || agent.contains("iPad") { device = "iPad" }
@@ -266,7 +291,7 @@ final class Server {
         else if agent.contains("Macintosh") { device = "Mac" }
         else if agent.contains("Android") { device = "Android" }
         else { device = "Браузер" }
-        return remote.handle(path,Data(body),device:device,address:ip.debugDescription)
+        return .post(path,Data(body),device)
     }
 
     private func send(_ reply: Reply, to client: Client, finish: Bool) {
@@ -283,6 +308,7 @@ final class Server {
         client.connection.send(content:response,completion:.contentProcessed { [weak self,weak client] error in
             guard let self, let client, self.running else { return }
             if finish || error != nil { self.close(client); return }
+            client.active = false
             client.deadline = ProcessInfo.processInfo.systemUptime + 45
             self.receive(client)
         })

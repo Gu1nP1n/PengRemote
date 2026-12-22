@@ -108,6 +108,17 @@ struct MacInput {
         return result
     }
 
+    static func pointer(_ type: CGEventType, from origin: CGPoint, x: Int, y: Int) throws -> CGEvent {
+        let next = target(from: origin, to: CGPoint(x: origin.x + CGFloat(x), y: origin.y + CGFloat(y)), screens: displays())
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: next, mouseButton: .left) else {
+            throw InputError.unavailable
+        }
+        // Keep physical direction even when already at the edge of a display.
+        event.setIntegerValueField(.mouseEventDeltaX, value: Int64(x))
+        event.setIntegerValueField(.mouseEventDeltaY, value: Int64(y))
+        return event
+    }
+
     static func events(_ args: [String]) throws -> [CGEvent] {
         guard let command = args.first else { throw InputError.invalid }
         if command == "text" || command == "key" { return try keyboard(args) }
@@ -159,7 +170,7 @@ struct MacInput {
                 return try checked(event?.cgEvent)
             }
         }
-        var point = try checked(CGEvent(source: nil)).location
+        let point = try checked(CGEvent(source: nil)).location
         let types: [CGEventType]
         switch command {
         case "move", "drag", "scroll":
@@ -169,9 +180,7 @@ struct MacInput {
                 return [try checked(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
                     wheelCount: 2, wheel1: Int32(y), wheel2: Int32(x), wheel3: 0))]
             }
-            let next = CGPoint(x: point.x + CGFloat(x), y: point.y + CGFloat(y))
-            point = target(from: point, to: next, screens: displays())
-            types = [command == "drag" ? .leftMouseDragged : .mouseMoved]
+            return [try pointer(command == "drag" ? .leftMouseDragged : .mouseMoved, from: point, x: x, y: y)]
         case "dragStart": types = [.leftMouseDown]
         case "dragEnd": types = [.leftMouseUp]
         case "right": types = [.rightMouseDown, .rightMouseUp]
@@ -181,11 +190,6 @@ struct MacInput {
         return try types.map { type in
             let event = try checked(CGEvent(mouseEventSource: nil, mouseType: type,
                 mouseCursorPosition: point, mouseButton: command == "right" ? .right : .left))
-            if command == "move" || command == "drag" {
-                // Keep physical direction even when already at the edge of a display.
-                event.setIntegerValueField(.mouseEventDeltaX, value: Int64(args[1]) ?? 0)
-                event.setIntegerValueField(.mouseEventDeltaY, value: Int64(args[2]) ?? 0)
-            }
             if command == "secondClick" {
                 event.setIntegerValueField(.mouseEventClickState, value: 2)
             }
@@ -194,18 +198,83 @@ struct MacInput {
     }
 }
 
-func execute(_ args: [String], simulate: Bool) throws -> Int {
-    let events = try MacInput.events(args)
-    let mouse = events.count <= 2 && events.first?.type != .keyDown && events.first?.type.rawValue != 14
-    if !simulate && !CGPreflightPostEventAccess() { return 77 }
-    for (index, event) in events.enumerated() {
-        if index > 0 && !mouse {
-            usleep(args.first == "text" ? 1000 : (events.count > 2 ? 18000 : 35000))
+// Posts events on the server queue. Pauses between key events use a timer instead of sleeping,
+// so the network, the drag watchdog and other clients keep running.
+final class InputPlayer {
+    struct Sequence {
+        let events: [CGEvent]
+        let pause: DispatchTimeInterval?
+        let text: Bool
+    }
+
+    private let queue: DispatchQueue
+    private let simulate: Bool
+    private var current: Sequence?
+    private var index = 0
+    private var generation = 0
+    private var done: (() -> Void)?
+    var posted: ((CGEvent) -> Void)?
+
+    init(queue: DispatchQueue, simulate: Bool) {
+        self.queue = queue
+        self.simulate = simulate
+    }
+
+    var busy: Bool { current != nil }
+    var allowed: Bool { simulate || CGPreflightPostEventAccess() }
+
+    func sequence(_ args: [String]) throws -> Sequence {
+        let events = try MacInput.events(args)
+        let text = args.first == "text"
+        let mouse = events.count <= 2 && events.first?.type != .keyDown && events.first?.type.rawValue != 14
+        let pause: DispatchTimeInterval? = mouse ? nil : .milliseconds(text ? 1 : events.count > 2 ? 18 : 35)
+        return Sequence(events:events,pause:pause,text:text)
+    }
+
+    // Mouse events go out at once, even while a key sequence is playing.
+    func play(_ sequence: Sequence, done: @escaping () -> Void) {
+        guard sequence.pause != nil else {
+            sequence.events.forEach(post)
+            done()
+            return
         }
+        precondition(!busy)
+        current = sequence
+        index = 0
+        generation += 1
+        self.done = done
+        step(generation)
+    }
+
+    private func step(_ turn: Int) {
+        guard turn == generation, let sequence = current, let pause = sequence.pause else { return }
+        post(sequence.events[index])
+        index += 1
+        if index < sequence.events.count {
+            queue.asyncAfter(deadline:.now()+pause) { [weak self] in self?.step(turn) }
+            return
+        }
+        let finished = done
+        current = nil
+        done = nil
+        finished?()
+    }
+
+    // Never leave a key or modifier pressed. Unsent text is dropped.
+    func finish() {
+        guard let sequence = current else { return }
+        let end = sequence.text ? index + index % 2 : sequence.events.count
+        sequence.events[index..<end].forEach(post)
+        generation += 1
+        current = nil
+        done = nil
+    }
+
+    private func post(_ event: CGEvent) {
         event.timestamp = DispatchTime.now().uptimeNanoseconds
+        posted?(event)
         if !simulate {
             event.post(tap: event.type.rawValue == 14 ? .cgSessionEventTap : .cghidEventTap)
         }
     }
-    return 0
 }

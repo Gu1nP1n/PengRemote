@@ -378,7 +378,7 @@ test('WebSocket serializes input and never retries an uncertain click on HTTP', 
   button.dataset.c = 'right';
   button.onclick();
   assert.deepEqual(sent,['click']);
-  ws.onmessage({data:'[200,0,{"result":"OK"}]'});
+  ws.onmessage({data:'[200,{"result":"OK"}]'});
   await tick();
   assert.deepEqual(sent,['click','right']);
   ws.onclose();
@@ -390,31 +390,85 @@ test('WebSocket serializes input and never retries an uncertain click on HTTP', 
   assert.deepEqual(requests,['esc']);
 });
 
-test('WebSocket allows three unacknowledged movements but holds clicks until all replies', async () => {
-  const sent = [];
-  let ws;
+function socketSetup(performance) {
+  const sent = [], sockets = [];
   class Socket {
-    constructor() { this.readyState = 1; ws = this; }
-    send(text) { sent.push(JSON.parse(text).cmd); }
-    close() {}
+    constructor() { this.readyState = 1; sockets.push(this); }
+    send(text) { sent.push(JSON.parse(text)); }
+    close() { this.readyState = 3; }
   }
-  const {pad, listeners, button} = setup(true, undefined, false, Socket);
-  const ack = async () => { ws.onmessage({data:'[200,0,{"result":"OK"}]'}); await tick(); };
+  const remote = setup(true, undefined, false, Socket, performance);
+  const ack = async (body='{"result":"OK"}') => { sockets.at(-1).onmessage({data:`[200,${body}]`}); await tick(); };
+  return {...remote, sent, sockets, ack, names:() => sent.map(r => r.cmd)};
+}
+
+test('WebSocket limits motion in flight and sends a click right behind it', async () => {
+  const {pad, listeners, button, names, ack} = socketSetup();
   pad.onpointerdown(touch(0));
   for (const x of [18,32,46,60]) {
     pad.onpointermove(touch(x));
     listeners.frame();
   }
-  assert.deepEqual(sent,['move','move','move']);
+  assert.deepEqual(names(),['move','move','move']);
   pad.onpointerup(touch(60));
   button.onclick();
+  button.onclick();
   await ack();
-  assert.deepEqual(sent,['move','move','move','move']);
-  await ack(); await ack();
-  assert.equal(sent.length,4);
+  assert.deepEqual(names(),['move','move','move','move','click']);
+  await ack(); await ack(); await ack();
+  assert.equal(names().length,5);
   await ack();
-  assert.equal(sent[4],'click');
+  assert.deepEqual(names().slice(4),['click','click']);
   await ack();
+});
+
+test('drag frames overlap and release stays last', async () => {
+  let now = 100;
+  const {pad, names, ack} = socketSetup({now:()=>now});
+  tap(pad); await ack();
+  pad.onpointerdown(touch(10));
+  for (const x of [24,34,44]) { pad.onpointermove(touch(x)); now += 20; }
+  assert.deepEqual(names(),['click','dragStart','drag','drag']);
+  pad.onpointerup(touch(44));
+  for (let i=0;i<5;i++) await ack();
+  assert.equal(names().at(-1),'dragEnd');
+  assert.equal(names().filter(cmd => cmd === 'dragEnd').length,1);
+});
+
+test('a short stall keeps the socket and delivers the accumulated motion', async () => {
+  let now = 100;
+  const {pad, sent, sockets, requests, ack} = socketSetup({now:()=>now});
+  pad.onpointerdown(touch(0));
+  for (let x=10;x<=60;x+=10) { pad.onpointermove(touch(x)); now += 20; }
+  assert.equal(sent.length,3);
+  await new Promise(resolve => setTimeout(resolve,600));
+  for (let i=0;i<3;i++) await ack();
+  assert.equal(sockets.length,1);
+  assert.deepEqual(requests,[]);
+  assert.equal(sent.reduce((sum,r) => sum+r.x,0),120);
+  pad.onpointerup(touch(60));
+  await ack();
+});
+
+test('session check uses the open socket and does not hold back a click', async () => {
+  const {listeners, button, names, requests, ack, get} = socketSetup();
+  const check = listeners.pageshow();
+  assert.deepEqual(names(),['session']);
+  button.onclick();
+  assert.deepEqual(names(),['session','click']);
+  await ack('{"computerName":"Тестовый Mac"}');
+  await ack();
+  await check;
+  assert.equal(get('linkState').textContent,'Тестовый Mac');
+  assert.deepEqual(requests,[]);
+});
+
+test('returning from the background opens a fresh socket', () => {
+  const {document, listeners, sockets} = socketSetup();
+  document.hidden = true; listeners.visibilitychange();
+  assert.equal(sockets[0].readyState,3);
+  document.hidden = false; listeners.visibilitychange();
+  assert.equal(sockets.length,2);
 });
 
 test('first WebSocket motion skips the timer and rapid samples are combined', async () => {
@@ -435,6 +489,6 @@ test('first WebSocket motion skips the timer and rapid samples are combined', as
   now += 12;
   pad.onpointermove(touch(22));
   assert.deepEqual(sent.map(r=>r.x),[20,24]);
-  for (const _ of sent) ws.onmessage({data:'[200,1,{"result":"OK"}]'});
+  for (const _ of sent) ws.onmessage({data:'[200,{"result":"OK"}]'});
   await tick();
 });

@@ -87,8 +87,32 @@ struct NativeTests {
         print("Input checks passed, no events posted")
     }
 
+    // An interrupted chord must release every key, and interrupted text must end on a key up.
+    static func checkInterruption() throws {
+        for (args, minimum) in [(["key","z","9"],6), (["text",Data("abcdef".utf8).base64EncodedString()],2)] {
+            let queue = DispatchQueue(label:"test.input")
+            let player = InputPlayer(queue:queue,simulate:true)
+            var events = [CGEvent]()
+            player.posted = { events.append($0) }
+            var completed = false
+            let sequence = try player.sequence(args)
+            queue.sync {
+                player.play(sequence) { completed = true }
+                precondition(player.busy)
+                player.finish()
+                precondition(!player.busy)
+            }
+            Thread.sleep(forTimeInterval:0.08)
+            queue.sync {
+                precondition(events.count == minimum && !completed)
+                precondition(events.last?.type == .keyUp || events.last?.flags.isEmpty == true)
+            }
+        }
+    }
+
     static func main() throws {
         try checkInput()
+        try checkInterruption()
         for good in ["Office2","42","a",String(repeating:"Z",count:32)] { precondition(Bonjour.valid(good)) }
         for bad in ["","Кухня","a b","a-b","test.local","a_1","a\n","２",String(repeating:"z",count:33)] {
             precondition(!Bonjour.valid(bad))
@@ -182,7 +206,6 @@ struct NativeTests {
         }
         for path in ["/","/remote.js","/remote.css","/favicon.ico","/favicon-16.png","/favicon-32.png","/favicon-48.png","/favicon-192.png","/icon.png","/penguin.svg","/app.webmanifest","/touch-167.png","/touch-152.png","/apple-touch-icon.png"] {
             _ = try call(path)
-            if path.hasSuffix(".png") { _ = try call("/icons/v2" + path) }
         }
         _ = try call("/apple-touch-icon-precomposed.png")
         for path in ["/apple-touch-icon-152x152.png","/apple-touch-icon-167x167.png","/assets/favicon-16.png","/assets/favicon-32.png","/assets/favicon-48.png","/assets/penguin.svg","/assets/icon.png","/assets/favicon-192.png","/favicon.ico","/apple-touch-icon.png"] {
@@ -230,7 +253,43 @@ struct NativeTests {
         try command("text",text)
         try command("text",text,409)
         try command("key",["id":String(repeating:"b",count:24),"key":"left","mods":16])
+        // Long text must not hold up the network or another device's pointer.
+        guard let other = try call("/login",["pin":"123456"])["token"] as? String else { throw TestError.failed("other") }
+        let typed = DispatchSemaphore(value:0)
+        var long = URLRequest(url:URL(string:"http://"+host+"/command")!)
+        long.httpMethod = "POST"
+        long.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        long.setValue("http://"+host,forHTTPHeaderField:"Origin")
+        long.httpBody = try JSONSerialization.data(withJSONObject:["token":token,"cmd":"text","id":String(repeating:"c",count:24),
+                                                                 "text":String(repeating:"a",count:256)])
+        session.dataTask(with:long) { _,response,_ in
+            precondition((response as? HTTPURLResponse)?.statusCode == 200)
+            typed.signal()
+        }.resume()
+        Thread.sleep(forTimeInterval:0.05)
+        _ = try call("/pairing")
+        _ = try call("/command",["token":other,"cmd":"move","x":1,"y":1])
+        precondition(typed.wait(timeout:.now()) == .timedOut)
+        _ = try call("/command",["token":other,"cmd":"click"])
+        precondition(typed.wait(timeout:.now()+0.2) == .success)
+        // Limits are separate for each session and for unauthenticated requests.
+        Thread.sleep(forTimeInterval:1.05)
+        for _ in 0..<30 { _ = try call("/session",["token":"unknown"],status:403) }
+        _ = try call("/session",["token":"unknown"],status:429)
+        for _ in 0..<60 {
+            _ = try call("/session",user)
+            _ = try call("/session",["token":other])
+        }
+        // Idle connections give way to a new page.
+        let port = NWEndpoint.Port(rawValue:UInt16(host.split(separator:":").last!)!)!
+        let idle = (0..<20).map { _ in NWConnection(host:"127.0.0.1",port:port,using:.tcp) }
+        for connection in idle { connection.start(queue:.global()) }
+        Thread.sleep(forTimeInterval:0.2)
+        _ = try call("/pairing")
+        for connection in idle { connection.cancel() }
         server.reset(pin:"")
+        // Let the client notice that its pooled connections were closed.
+        Thread.sleep(forTimeInterval:0.1)
         _ = try call("/session",user,status:403)
         let policy = try call("/pairing")
         precondition(policy["pinRequired"] as? Bool == false)
@@ -284,6 +343,7 @@ struct NativeTests {
                   result.first as? Int == status else { throw TestError.failed("WebSocket reply") }
         }
         try await exchange(text,200)
+        try await exchange("{\"cmd\":\"session\",\"token\":\"\(token)\"}",200)
         if ProcessInfo.processInfo.environment["PENG_BENCH"] == "1" {
             var samples = [[Double](),[Double]()]
             for i in 0..<410 {

@@ -63,11 +63,15 @@ function show() {
 }
 let socket, retryAt = 0;
 const pending = [];
-const isMotion = cmd => cmd === 'move' || cmd === 'scroll';
+const isMotion = cmd => cmd === 'move' || cmd === 'scroll' || cmd === 'drag';
+const isAction = cmd => !isMotion(cmd) && cmd !== 'session';
 function hasRoom(cmd) {
-  // Only consecutive motion frames may overlap. Clicks, drag and keys are barriers.
-  return busy === 0 || (busy < 3 && pending.length === busy && isMotion(cmd) &&
-    socket?.readyState === 1 && pending.every(r => r.motion));
+  if (busy === 0) return true;
+  if (socket?.readyState !== 1 || pending.length !== busy) return false;
+  // The socket keeps order, so an action may follow motion without waiting for replies.
+  // Two actions never overlap: at most one can have an unknown outcome.
+  if (isAction(cmd)) return !pending.some(r => r.action);
+  return busy < (queue.length > 1 ? 6 : 3);
 }
 function stopSocket(reason = new TypeError('Disconnected')) {
   const old = socket;
@@ -80,17 +84,17 @@ function connectSocket() {
       socket || Date.now() < retryAt) return;
   let ws;
   try { ws = new window.WebSocket('ws://' + window.location.host + '/ws'); }
-  catch { retryAt = Date.now()+5000; return; }
+  catch { retryAt = Date.now()+2000; return; }
   socket = ws;
   ws.onclose = ws.onerror = () => {
     if (socket !== ws) return;
-    retryAt = Date.now()+5000;
+    retryAt = Date.now()+2000;
     stopSocket();
   };
   ws.onmessage = event => {
     if (socket !== ws || !pending.length) return;
     try {
-      const [status, , result] = JSON.parse(event.data);
+      const [status, result] = JSON.parse(event.data);
       pending.shift().resolve({status,result});
     } catch { stopSocket(); }
   };
@@ -98,7 +102,7 @@ function connectSocket() {
 function socketCommand(data, signal) {
   // The server processes commands and returns replies in wire order.
   return new Promise((resolve,reject) => {
-    pending.push({resolve,reject,motion:isMotion(data.cmd)});
+    pending.push({resolve,reject,action:isAction(data.cmd)});
     signal.addEventListener('abort', () => stopSocket(signal.reason), {once:true});
     try { socket.send(JSON.stringify(data)); } catch { stopSocket(); }
   });
@@ -110,10 +114,13 @@ let activeCommand;
 async function api(path, data) {
   const controller = new AbortController();
   if (path === '/command') activeCommand = controller;
-  const moving = path === '/command' && (data.cmd === 'move' || data.cmd === 'scroll');
   if (path === '/command') connectSocket();
   const transport = path === '/command' && socket?.readyState === 1 ? 'WebSocket' : 'HTTP';
-  const timer = setTimeout(() => controller.abort(), moving ? 250 : 4500);
+  // A short Wi-Fi stall is cheaper to wait out than to reconnect. Motion adds up meanwhile.
+  let limit = 4500;
+  if (transport === 'WebSocket' && !isAction(data.cmd)) limit = 2000;
+  else if (data.cmd === 'move' || data.cmd === 'scroll') limit = 250;
+  const timer = setTimeout(() => controller.abort(), limit);
   try {
     const headers = {'Content-Type':'application/json'};
     if (path === '/login' && window.navigator?.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1)
@@ -132,6 +139,7 @@ async function api(path, data) {
         token = '';
         sessionStorage.removeItem('token');
         reset(); show(); refreshPolicy();
+        notify('Сеанс завершён. Введите PIN с Mac.');
       }
       throw Error(result.error || 'Ошибка соединения');
     }
@@ -345,13 +353,17 @@ async function checkSession() {
   if (!token && !document.hidden) return refreshPolicy();
   if (!token || document.hidden) return;
   connectSocket();
+  if (socket?.readyState === 1) {
+    // Commands in flight already prove the session. Otherwise this keeps the socket open.
+    if (!busy && !queue.length) { queue.push({cmd:'session'}); await drain(); }
+    return;
+  }
   const current = token, checkedGeneration = generation;
   try {
     const session = await api('/session',{token:current});
     if (token === current && generation === checkedGeneration) connection(true,session.computerName);
   } catch (e) {
     if (token === current && generation === checkedGeneration) connection(false);
-    else if (!token) notify('Сеанс завершён. Введите PIN с Mac.');
   }
 }
 $('settings').onclick = () => $('prefs').showModal();
@@ -369,21 +381,24 @@ window.addEventListener('offline', () => {
   if (!token) return;
   reset();
   activeCommand?.abort();
-  clearMods();
+  stopSocket();
   show();
   connection(false);
 });
-window.addEventListener('online',checkSession);
+window.addEventListener('online',() => { retryAt = 0; return checkSession(); });
 async function drain() {
   while (queue.length && token && hasRoom(queue[0].cmd)) {
     busy++;
     const id = generation;
     const item = queue.shift();
     try {
-      await api('/command', {token, ...item});
-      if (id === generation && $('linkState').dataset.ok !== 'true') connection(true);
+      const result = await api('/command', {token, ...item});
+      if (id === generation && (item.cmd === 'session' || $('linkState').dataset.ok !== 'true')) {
+        connection(true,result.computerName);
+      }
     } catch (e) {
-      if (id === generation) {
+      if (id === generation && item.cmd === 'session') connection(false);
+      else if (id === generation) {
         // Never replay uncertain deltas or release a click at an uncertain position.
         if (e.name === 'AbortError' && ['move','scroll'].includes(item.cmd)) {
           if (queue.every(next => ['move','scroll'].includes(next.cmd))) {
@@ -695,8 +710,9 @@ pad.onpointermove = e => {
     if (second) beginDrag();
   }
   const scale = mode === 'scroll' ? 1.5 : 2*speed;
-  dx += (now.x-last.x)*scale;
-  dy += (now.y-last.y)*scale;
+  // Bound what a stall can accumulate to fit the queue.
+  dx = Math.max(-900,Math.min(900,dx + (now.x-last.x)*scale));
+  dy = Math.max(-900,Math.min(900,dy + (now.y-last.y)*scale));
   last = now;
   if (isMotion(motion) && (Math.round(dx) || Math.round(dy))) {
     motionStart ??= window.performance?.now();
@@ -727,8 +743,10 @@ pad.onpointercancel = pad.onlostpointercapture = e => {
     cancel();
   }
 };
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSession(); else {
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { retryAt = 0; checkSession(); } else {
   cancel();
+  // iOS may freeze the socket in the background without closing it.
+  stopSocket();
   if (!$('keyboard').hidden) show();
 } });
 window.addEventListener('pagehide', () => { clearPin(); cancel(); stopSocket(); });
