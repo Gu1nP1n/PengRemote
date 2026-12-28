@@ -26,7 +26,7 @@ Control your Mac from Safari on iPhone or iPad over your local network. The macO
 - Control playback, volume and full-screen mode. When sound goes over HDMI and the Mac cannot change the volume, the remote presses the up and down arrow keys in the active app, and M to mute. You can turn this off in the Mac settings, and the remote will then say that the volume is adjusted on the TV.
 - Move the pointer, left-click, right-click or double-tap and hold to drag.
 - Scroll and zoom with two fingers. Swipe with three to switch desktops or view windows.
-- Type directly into the active window. Use shortcuts and Fn combinations such as Fn + ⌫ for forward delete.
+- Type directly into the active window. Use shortcuts and Fn combinations such as Fn + ⌫ for forward delete. After you send a message with Enter, the field on your phone clears itself if the Mac app reports the length of its text. Clear removes the text only on the phone.
 - Adjust pointer speed, turn pointer acceleration off or on (on by default) and choose English or Russian in remote settings. Russian is the default. Your browser remembers the choice for the current address.
 
 ## Technology and requirements
@@ -62,7 +62,7 @@ Open the gear menu and choose Русский or English. Russian is the default.
 
 ### Persistent address
 
-Wait for the “Bonjour QR code” label. The default address uses the Mac name transliterated to Latin letters and digits, e.g. `http://pengremote-macbookair2.local:8765/` for MacBook Air 2. This name is visible on the local network. Click the gear, turn off **Use Mac name** and enter 1–32 ASCII letters or digits, e.g. `Office2`. Click **Save Name**. If the name is taken, the app appends a number and remembers the address. Recreate your shortcut using the QR code after a change.
+Wait for the “Bonjour QR code” label. The default address uses the Mac name transliterated to Latin letters and digits, e.g. `http://pengremote-macbookair2.local:8765/` for MacBook Air 2. This name and the name of your Mac are visible on the local network. Click the gear, turn off **Use Mac name** and enter 1–32 ASCII letters or digits, e.g. `Office2`. Click **Save Name**. If the name is taken, the app appends a number and remembers the address. Recreate your shortcut using the QR code after a change.
 
 Select Bonjour or IP below the QR code. The copy button copies the full URL including http:// and the port. Only the IP address appears when Bonjour is unavailable. Switching addresses may require another login and language selection. If the IP changes, the app tries to restart on the same interface with a new PIN. Guest Wi-Fi may block discovery or direct connections. Use a trusted network. A local name does not authenticate the Mac or encrypt HTTP.
 
@@ -126,7 +126,11 @@ Use a trusted network. Pairing uses HTTP. Commands and session checks use WebSoc
 
 After six incorrect PINs within a minute, pairing from that device is temporarily blocked. All devices together are limited to 30 errors per minute. Other request limits apply to each device separately.
 
+After Enter the remote asks the Mac for the length of the text in the active field to tell whether the message was sent. The text itself is never transmitted and password fields are skipped.
+
 Sessions have no time limit. A ninth login evicts the oldest session. Choose Disconnect from Mac to sign out on one device. To revoke all sessions, click **New PIN**, toggle PIN protection or stop the server.
+
+An app for iPhone and iPad is in the works. After the first login with the PIN, the Mac will remember the device and recognize it by a key that never leaves the device. The Mac stores only the public half. Such devices reconnect even after the PIN changes. To revoke access, click **Disconnect** in the panel or **Forget** under **Known devices** in settings. Browsers always need the PIN.
 
 ## Testing
 
