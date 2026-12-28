@@ -221,7 +221,8 @@ const english = {
   "К пульту": "Remote",
   "Текст на Mac": "Text on Mac",
   "Печатайте здесь": "Type here",
-  "Ввод сразу в активное окно Mac. Не вводите пароли.": "Text goes directly to the active Mac window. Avoid typing passwords.",
+  "Не вводите пароли.": "Do not type passwords.",
+  "Очистить": "Clear",
   "Пробел": "Space",
   "Буквы, цифры и знаки": "Letters, numbers and symbols",
   "Нет связи с Mac": "Mac disconnected",
@@ -408,9 +409,10 @@ async function drain() {
   while (queue.length && token && hasRoom(queue[0].cmd)) {
     busy++;
     const id = generation;
-    const item = queue.shift();
+    const {done, ...item} = queue.shift();
     try {
       const result = await api('/command', {token, ...item});
+      if (id === generation) done?.(result);
       if (id === generation && (item.cmd === 'session' || $('linkState').dataset.ok !== 'true')) {
         connection(true,result.computerName);
       }
@@ -502,7 +504,6 @@ $('openKeys').onclick = () => {
   $('letters').open = false;
   prime();
   window.scrollTo(0,0);
-  $('draft').focus();
 };
 $('closeKeys').onclick = () => {
   if (queue.length) {
@@ -513,6 +514,25 @@ $('closeKeys').onclick = () => {
   show();
   $('openKeys').focus();
 };
+let enters = 0;
+// Enter either sends the message or starts a new line. The length of the field on the Mac tells which.
+function afterEnter() {
+  const sent = mirror, turn = ++enters;
+  const check = () => {
+    if (turn !== enters || $('keyboard').hidden || composing || !mirror.startsWith(sent)) return;
+    sendKeyboard({cmd:'field',done:({length}) => {
+      if (turn !== enters || typeof length !== 'number' || length >= sent.trimEnd().length) return;
+      if (composing || draft.value !== mirror || !mirror.startsWith(sent)) return;
+      enters++;
+      cursor = Math.max(0,cursor-splitText(sent).length);
+      mirror = mirror.slice(sent.length);
+      restoreMirror();
+    }});
+  };
+  // Some apps need a moment to clear the field.
+  setTimeout(check,250);
+  setTimeout(check,900);
+}
 function pressKey(key) {
   if (sendKeyboard({cmd:'key',key,mods})) {
     const chars = splitText(mirror);
@@ -522,9 +542,12 @@ function pressKey(key) {
     else if (!mods && key === 'right') cursor = Math.min(chars.length,cursor+1);
     else if (!mods && (key === 'space' || key === 'return' || /^[a-z0-9]$/.test(key))) {
       chars.splice(cursor++,0,key === 'space' ? ' ' : key === 'return' ? '\n' : key);
+    } else if (key === 'return') {
+      if (mods === 1) chars.splice(cursor++,0,'\n');
     } else if (!(mods === 8 && key === 'c')) { chars.length = cursor = 0; }
     mirror = chars.join('');
     restoreMirror();
+    if (key === 'return') afterEnter();
   }
   clearMods();
 }
@@ -556,11 +579,14 @@ function commitInput() {
     return;
   }
   const actions = [];
-  function move(n) {
-    for(let i=0;i<Math.abs(n);i++) actions.push({cmd:'key',key:n>0?'right':'left',mods:0});
+  function press(key,count) {
+    for (let left = count; left > 0; left -= 256) {
+      actions.push(left === 1 ? {cmd:'key',key,mods:0} : {cmd:'repeat',key,count:Math.min(left,256)});
+    }
   }
+  const move = n => press(n > 0 ? 'right' : 'left',Math.abs(n));
   move(end-cursor);
-  for(let i=a;i<end;i++) actions.push({cmd:'key',key:'backspace',mods:0});
+  press('backspace',end-a);
   if (value === '\n') actions.push({cmd:'key',key:'return',mods:0});
   else if (value) {
     if (value.length > 256 || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value)) {
@@ -577,7 +603,10 @@ function commitInput() {
   }
   mirror = draft.value;
   cursor = caret;
+  if (value === '\n') afterEnter();
 }
+// Forgets the text here and leaves the Mac alone.
+$('clear').onclick = prime;
 draft.oncompositionstart = () => { composing = true; };
 draft.oncompositionend = () => { composing = false; commitInput(); };
 draft.oninput = e => { if (!e.isComposing) commitInput(); };

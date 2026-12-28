@@ -283,6 +283,19 @@ struct NativeTests {
         try command("text",text)
         try command("text",text,409)
         try command("key",["id":String(repeating:"b",count:24),"key":"left","mods":16])
+        try command("repeat",["id":String(repeating:"d",count:24),"key":"backspace","count":200])
+        for (key,count) in [("backspace",257),("backspace",1),("a",5)] {
+            try command("repeat",["id":String(repeating:"e",count:24),"key":key,"count":count],400)
+        }
+        for (length,expected) in [(7,7),(nil,nil)] as [(Int?,Int?)] {
+            server.onFieldLength { length }
+            let field = try call("/command",["token":token,"cmd":"field","id":String(repeating:length == nil ? "f" : "1",count:24)])
+            precondition(field["length"] as? Int == expected)
+        }
+        precondition(FocusedField.count("\u{200B}\n") == 0 && FocusedField.count("да\n") == 3)
+        let erase = try MacInput.events(["repeat","backspace","3"])
+        precondition(erase.map(\.type) == [.keyDown,.keyUp,.keyDown,.keyUp,.keyDown,.keyUp])
+        precondition(erase.allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == 51 && $0.flags.isEmpty })
         // Long text must not hold up the network or another device's pointer.
         guard let other = try call("/login",["pin":"123456"])["token"] as? String else { throw TestError.failed("other") }
         let typed = DispatchSemaphore(value:0)

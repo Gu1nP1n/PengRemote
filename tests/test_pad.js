@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 
-function setup(signedIn=true, visualViewport, stallFirst=false, WebSocket, performance, stored={acceleration:'off'}) {
+function setup(signedIn=true, visualViewport, stallFirst=false, WebSocket, performance, stored={acceleration:'off'}, reply={}) {
   const elements = {}, requests = [], bodies = [], listeners = {};
   const get = id => elements[id] ??= {children:[],addEventListener:(name,fn)=>{listeners[name]=fn;}, style:{}, dataset:{}, getBoundingClientRect:()=>({left:0,top:0}), setPointerCapture() {}, setSelectionRange() {}, setAttribute() {}, focus() {}, querySelectorAll:()=>[]};
   get('digits').children = Array.from({length:6},()=>({
@@ -24,7 +24,7 @@ function setup(signedIn=true, visualViewport, stallFirst=false, WebSocket, perfo
       if (stallFirst && requests.length === 1) {
         return new Promise((_,reject) => options.signal.addEventListener('abort',()=>reject(options.signal.reason)));
       }
-      return {ok:true, json:async () => ({token:true, computerName:"Тестовый Mac"})};
+      return {ok:true, json:async () => ({token:true, computerName:"Тестовый Mac", ...reply})};
     }
   });
   return {pad:get('pad'), button, requests, document, listeners, bodies, get};
@@ -185,6 +185,66 @@ test('live input respects IME, repeated letters, deletion and Enter', async () =
   await tick();
   assert.equal(bodies.map(b=>b.text||'').join(''),'яя 🙂');
   assert.deepEqual(bodies.slice(-2).map(b=>b.key),['backspace','return']);
+});
+const later = ms => new Promise(resolve => setTimeout(resolve,ms));
+test('the field empties only when the Mac shows that Enter sent the text', async () => {
+  for (const [length,left] of [[0,''],[6,'привет\n'],[null,'привет\n']]) {
+    for (const panel of [false,true]) {
+      const {get,bodies} = setup(true,undefined,false,undefined,undefined,{acceleration:'off'},{length});
+      get('openKeys').onclick();
+      const field = get('draft');
+      field.value = 'привет'; field.oninput({});
+      if (panel) get('keypad').onclick({target:{closest:()=>({dataset:{key:'return'}})}});
+      else { field.value += '\n'; field.oninput({}); }
+      await tick();
+      assert.equal(field.value,'привет\n');
+      await later(300);
+      assert.ok(bodies.some(b=>b.cmd === 'field'));
+      assert.equal(field.value,left);
+      get('closeKeys').onclick();
+    }
+  }
+});
+test('text typed right after sending stays', async () => {
+  const {get} = setup(true,undefined,false,undefined,undefined,{acceleration:'off'},{length:2});
+  get('openKeys').onclick();
+  const field = get('draft');
+  field.value = 'привет'; field.oninput({});
+  field.value += '\n'; field.oninput({});
+  field.value += 'да'; field.oninput({});
+  await later(300);
+  assert.equal(field.value,'да');
+});
+test('Clear touches only the phone', async () => {
+  const {get,bodies} = setup();
+  get('openKeys').onclick();
+  get('draft').value = 'текст'; get('draft').oninput({});
+  await tick();
+  get('clear').onclick();
+  await tick();
+  assert.equal(get('draft').value,'');
+  assert.equal(bodies.length,1);
+});
+test('a long selection is deleted at once', async () => {
+  const {get,bodies} = setup();
+  get('openKeys').onclick();
+  const field = get('draft');
+  for (const length of [200,300]) {
+    while (field.value.length < length) { field.value += 'я'.repeat(100); field.oninput({}); await tick(); }
+    bodies.length = 0;
+    field.value = ''; field.oninput({});
+    await tick();
+    assert.equal(field.value,'');
+    assert.deepEqual(bodies.map(b=>[b.cmd,b.key,b.count]),length === 200 ? [['repeat','backspace',200]] :
+      [['repeat','backspace',256],['repeat','backspace',44]]);
+  }
+});
+test('the phone keyboard waits for a tap', () => {
+  const {get} = setup();
+  let focused = false;
+  get('draft').focus = () => { focused = true; };
+  get('openKeys').onclick();
+  assert.equal(focused,false);
 });
 test('Cmd Shift P from iOS keyboard applies only once', async () => {
   const {get,bodies} = setup();

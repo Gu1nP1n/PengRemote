@@ -92,7 +92,9 @@ dialog p{margin:15px 0}
 #logout{color:#ffaaa0}
 #keyboard{padding-bottom:max(20px,env(safe-area-inset-bottom))}
 #draft{font-size:19px;line-height:1.35;resize:vertical;padding:12px;caret-color:var(--gold);margin-top:10px;display:block}
-#keyboard p{margin:8px 0 12px;font-size:13px}
+#keyboard p{margin:0;font-size:13px}
+.note{display:flex;align-items:center;justify-content:space-between;margin:2px 0 4px}
+#clear{background:none;border:0;box-shadow:none;color:var(--gold);font-size:14px;min-height:40px;padding:0 4px}
 .keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}
 .keys button{min-height:46px;font-size:15px;padding:4px 1px;border-radius:12px}
 .keys .wide{grid-column:span 2}

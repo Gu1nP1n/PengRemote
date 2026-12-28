@@ -122,6 +122,11 @@ struct MacInput {
     static func events(_ args: [String], at position: CGPoint? = nil) throws -> [CGEvent] {
         guard let command = args.first else { throw InputError.invalid }
         if command == "text" || command == "key" { return try keyboard(args) }
+        if command == "repeat" {
+            guard args.count == 3, ["left","right","backspace"].contains(args[1]),
+                  let count = Int(args[2]), (2...256).contains(count) else { throw InputError.invalid }
+            return try (0..<count).flatMap { _ in try keyboard(["key",args[1],"0"]) }
+        }
         let keys = ["back": kVK_LeftArrow, "forward": kVK_RightArrow,
                     "full": kVK_ANSI_F, "esc": kVK_Escape,
                     "zoomIn": kVK_ANSI_Equal, "zoomOut": kVK_ANSI_Minus]
@@ -277,7 +282,8 @@ final class InputPlayer {
     func sequence(_ args: [String]) throws -> Sequence {
         settle()
         let events = try MacInput.events(args,at:position)
-        let text = args.first == "text"
+        // Both are series of separate presses, so an interrupted one may stop after any of them.
+        let text = args.first == "text" || args.first == "repeat"
         let mouse = events.count <= 2 && events.first?.type != .keyDown && events.first?.type.rawValue != 14
         let pause: DispatchTimeInterval? = mouse ? nil : .milliseconds(text ? 1 : events.count > 2 ? 18 : 35)
         return Sequence(events:events,pause:pause,text:text)
@@ -329,5 +335,33 @@ final class InputPlayer {
         if !simulate {
             event.post(tap: event.type.rawValue == 14 ? .cgSessionEventTap : .cghidEventTap)
         }
+    }
+}
+
+/// Tells whether a message was sent: the text field that has the focus becomes shorter.
+/// Only the length is read out, and never for password fields.
+enum FocusedField {
+    static func length() -> Int? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system,0.4)
+        guard let focused = value(system,kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let field = focused as! AXUIElement
+        AXUIElementSetMessagingTimeout(field,0.4)
+        let role = value(field,kAXRoleAttribute) as? String
+        guard role == kAXTextFieldRole || role == kAXTextAreaRole || role == kAXComboBoxRole,
+              value(field,kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
+              let text = value(field,kAXValueAttribute) as? String else { return nil }
+        return count(text)
+    }
+
+    /// An empty rich text field often still holds a line break or an invisible character.
+    static func count(_ text: String) -> Int {
+        let blank = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:"\u{200B}\u{FEFF}\u{FFFC}"))
+        return text.trimmingCharacters(in:blank).isEmpty ? 0 : text.utf16.count
+    }
+
+    private static func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var result: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element,name as CFString,&result) == .success ? result : nil
     }
 }

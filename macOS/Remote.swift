@@ -85,6 +85,8 @@ final class Remote {
     var trustedChanged: (([TrustedDevice]) -> Void)?
     private var waiting = [Job]()
     private let player: InputPlayer
+    private let queue: DispatchQueue
+    var fieldLength: () -> Int? = FocusedField.length
     private var dragOwner: String?
     private var dragLimit: TimeInterval = 0
     private var pin: String
@@ -94,6 +96,7 @@ final class Remote {
     init(pin: String, trusted: [TrustedDevice], assets: URL, queue: DispatchQueue, simulate: Bool = false) throws {
         self.pin = pin
         self.trusted = trusted
+        self.queue = queue
         player = InputPlayer(queue:queue,simulate:simulate)
         var files = [String:Reply]()
         let resources = ["index.html":"text/html; charset=utf-8", "remote.css":"text/css; charset=utf-8",
@@ -185,9 +188,15 @@ final class Remote {
         case "move", "drag", "scroll":
             guard d.count == 4, let x = integer("x",-150...150), let y = integer("y",-150...150) else { return nil }
             return [cmd,x,y]
-        case "text", "key":
+        case "text", "key", "repeat", "field":
             guard let id = d["id"] as? String, id.utf8.count == 24,
                   id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+            if cmd == "field" { return d.count == 3 ? [cmd] : nil }
+            if cmd == "repeat" {
+                guard d.count == 5, let key = d["key"] as? String, ["left","right","backspace"].contains(key),
+                      let count = integer("count",2...256) else { return nil }
+                return [cmd,key,count]
+            }
             if cmd == "key" {
                 guard d.count == 5, let key = d["key"] as? String, MacInput.keyboardCodes[key] != nil,
                       let mods = integer("mods",0...31) else { return nil }
@@ -349,6 +358,15 @@ final class Remote {
         guard player.allowed else {
             release()
             return job.reply(Reply(503,"Разрешите PengRemote управление в настройках универсального доступа Mac."))
+        }
+        if cmd == "field" {
+            // Another app answers here and may be slow, so ask away from the input queue.
+            let ask = fieldLength
+            DispatchQueue.global(qos:.userInitiated).async { [queue] in
+                let length = ask()
+                queue.async { job.reply(Reply(200,["length":length ?? NSNull()])) }
+            }
+            return
         }
         if cmd == "dragStart" || cmd == "drag" {
             dragOwner = token
