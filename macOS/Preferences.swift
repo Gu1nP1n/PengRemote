@@ -130,13 +130,13 @@ struct PreferencesView: View {
             if !model.trusted.isEmpty {
                 GroupBox {
                     VStack(alignment:.leading,spacing:8) {
-                        Label(model.t("Запомненные устройства"),systemImage:"iphone").font(.headline)
+                        Label(model.t("Известные устройства"),systemImage:"iphone").font(.headline)
                         ScrollView {
                             VStack(spacing:6) {
                                 ForEach(model.trusted) { device in
                                     HStack {
                                         VStack(alignment:.leading) {
-                                            Text(model.t(device.name))
+                                            Text(device.title ?? model.t(device.name)).lineLimit(1)
                                             Text(model.t("Последний вход") + " " + device.lastSeen.formatted(date:.abbreviated,time:.shortened))
                                                 .font(.caption).foregroundStyle(.secondary)
                                         }

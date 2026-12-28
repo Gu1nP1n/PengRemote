@@ -108,3 +108,32 @@ final class Bonjour {
         }
     }
 }
+
+/// Lets the iPhone app find this Mac. The service is visible only on the selected network.
+final class Announcement {
+    static let type = "_pengremote._tcp"
+    private var service: DNSServiceRef?
+
+    /// The record carries the address the server accepts, because the system would resolve the Mac's own name instead.
+    static func record(host: String) -> Data? {
+        let entry = Data("host=\(host)".utf8)
+        guard entry.count <= 255 else { return nil }
+        return Data([UInt8(entry.count)]) + entry
+    }
+
+    func start(device: String, name: String, host: String, port: UInt16) {
+        stop()
+        let index = if_nametoindex(device)
+        guard index != 0, let record = Self.record(host:host) else { return }
+        let result = record.withUnsafeBytes {
+            DNSServiceRegister(&service,0,index,name,Self.type,nil,nil,port.bigEndian,UInt16($0.count),$0.baseAddress,
+                               { _,_,_,_,_,_,_ in },nil)
+        }
+        guard result == 0, let service, DNSServiceSetDispatchQueue(service,.main) == 0 else { stop(); return }
+    }
+
+    func stop() {
+        if let service { DNSServiceRefDeallocate(service) }
+        service = nil
+    }
+}

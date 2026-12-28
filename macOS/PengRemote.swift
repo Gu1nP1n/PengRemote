@@ -20,6 +20,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
     @Published var localAddress = ""
     @Published var qrAddress = ""
     private let bonjour = Bonjour()
+    private let announcement = Announcement()
     let updates = Updates()
     @Published private(set) var customSuffix = UserDefaults.standard.string(forKey:"customBonjourSuffix") ?? ""
     private var advertisedSuffix = ""
@@ -42,6 +43,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
 
     private func advertise(_ service: Server, on network: LAN) {
         service.setBonjourName(nil)
+        announcement.stop()
         localAddress = ""
         selectQR(address)
         message = "IP доступен · регистрация Bonjour…"
@@ -51,7 +53,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
         bonjour.start(device:network.device,ip:network.ip,suffix:advertisedSuffix,preferred:previous) { [weak self,weak service] name in
             guard let self, let service, self.server === service else { return }
             service.setBonjourName(name)
-            guard let name, let port = URL(string:self.address)?.port else {
+            guard let port = URL(string:self.address)?.port else { return }
+            self.announcement.start(device:network.device,name:Host.current().localizedName ?? "Mac",
+                                    host:"\(name ?? network.ip):\(port)",port:UInt16(port))
+            guard let name else {
                 self.localAddress = ""
                 self.selectQR(self.address)
                 self.message = "Bonjour недоступен · используйте IP"
@@ -302,6 +307,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
     func stop() {
         resumeDevice = nil
         bonjour.stop()
+        announcement.stop()
         localAddress = ""
         qrAddress = ""
         server?.stop()
@@ -480,7 +486,7 @@ struct RemotePanel: View {
                             Text(model.pin).font(.system(size:26,weight:.semibold,design:.monospaced))
                                 .tracking(2).foregroundStyle(amber).textSelection(.enabled)
                             Button(model.t("Новый PIN")) { model.updatePIN(enabled:true) }
-                                .help(model.t("Завершить все сеансы и создать новый PIN. Запомненные устройства подключатся снова."))
+                                .help(model.t("Завершить все сеансы и создать новый PIN. Известные устройства подключатся снова."))
                         } else { Label(model.t("Без PIN"),systemImage:"lock.open").foregroundStyle(amber) }
                     }
                 }
@@ -507,7 +513,7 @@ struct RemotePanel: View {
                                     HStack {
                                         Image(systemName:device.name == "iPad" ? "ipad" : device.name == "iPhone" ? "iphone" : "display")
                                         VStack(alignment:.leading) {
-                                            Text("\(model.t(device.name)) · \(device.address)").font(.callout)
+                                            Text("\(device.title ?? model.t(device.name)) · \(device.address)").font(.callout).lineLimit(1).help(device.address)
                                             Text(model.t("Активность") + " " + device.lastSeen.formatted(date:.omitted,time:.standard))
                                                 .font(.caption).foregroundStyle(.secondary)
                                         }

@@ -24,6 +24,7 @@ struct Reply {
 struct RemoteDevice: Identifiable, Equatable {
     let id: UUID
     let name: String
+    let title: String?
     let address: String
     let lastSeen: Date
     let trusted: Bool
@@ -34,6 +35,8 @@ struct TrustedDevice: Codable, Identifiable, Equatable {
     let id: String
     let key: Data
     let name: String
+    /// The name its owner gave it.
+    let title: String?
     let added: Date
     var lastSeen: Date
 
@@ -124,9 +127,11 @@ final class Remote {
 
     var devices: [RemoteDevice] {
         sessions.values.sorted { $0.start < $1.start }.map {
-            RemoteDevice(id:$0.id,name:$0.name,address:$0.address,lastSeen:$0.lastSeen,trusted:$0.device != nil)
+            RemoteDevice(id:$0.id,name:$0.name,title:title(of:$0.device),address:$0.address,lastSeen:$0.lastSeen,trusted:$0.device != nil)
         }
     }
+
+    private func title(of device: String?) -> String? { trusted.first { $0.id == device }?.title }
 
     func disconnect(_ id: UUID) {
         guard let (token,session) = sessions.first(where: { $0.value.id == id }) else { return }
@@ -266,16 +271,24 @@ final class Remote {
         return Reply(200,["nonce":nonce])
     }
 
-    /// Remembers the device behind a session that was opened with the PIN.
-    private func trust(_ token: String, _ encoded: Any?, _ time: TimeInterval) -> Reply {
+    static func title(_ text: String) -> String? {
+        let visible = String(text.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : Character($0) })
+            .trimmingCharacters(in:.whitespaces)
+        return visible.isEmpty ? nil : String(visible.prefix(40))
+    }
+
+    /// Remembers the device behind an open session. A repeated request changes its name.
+    private func trust(_ token: String, _ encoded: Any?, _ title: String) -> Reply {
         guard !pin.isEmpty else { return Reply(409,"Защита PIN выключена") }
         guard let raw = (encoded as? String).flatMap({ Data(base64Encoded:$0) }),
               let key = try? P256.Signing.PublicKey(x963Representation:raw) else { return Reply(400,"Проверьте данные запроса") }
         let id = SHA256.hash(data:key.x963Representation).prefix(16).map { String(format:"%02x",$0) }.joined()
         for old in sessions.filter({ $0.key != token && $0.value.device == id }).keys { end(old) }
+        let known = trusted.first { $0.id == id }
         trusted.removeAll { $0.id == id }
         if trusted.count >= 16, let oldest = trusted.min(by: { $0.lastSeen < $1.lastSeen }) { forget(oldest.id) }
-        trusted.append(TrustedDevice(id:id,key:key.x963Representation,name:sessions[token]!.name,added:Date(),lastSeen:Date()))
+        trusted.append(TrustedDevice(id:id,key:key.x963Representation,name:sessions[token]!.name,title:Self.title(title),
+                                     added:known?.added ?? Date(),lastSeen:Date()))
         sessions[token]!.device = id
         trustedChanged?(trusted)
         return Reply(200,["device":id])
@@ -304,7 +317,7 @@ final class Remote {
             end(token)
             return reply(Reply(200,"OK"))
         }
-        if path == "/trust" && d.count == 2 { return reply(trust(token,d["key"],time)) }
+        if path == "/trust" && d.count == 3, let title = d["name"] as? String { return reply(trust(token,d["key"],title)) }
         // The device itself asks to be forgotten.
         if path == "/forget" && d.count == 1 {
             if let device = sessions[token]!.device { forget(device) } else { end(token) }

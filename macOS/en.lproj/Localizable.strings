@@ -22,7 +22,7 @@
 "QR-код адреса пульта" = "Remote address QR code";
 "QR по IP" = "IP QR code";
 "Новый PIN" = "New PIN";
-"Завершить все сеансы и создать новый PIN. Запомненные устройства подключатся снова." = "End all sessions and create a new PIN. Remembered devices will reconnect.";
+"Завершить все сеансы и создать новый PIN. Известные устройства подключатся снова." = "End all sessions and create a new PIN. Known devices will reconnect.";
 "Без PIN" = "No PIN";
 "адрес Bonjour" = "Bonjour address";
 "IP-адрес" = "IP address";
@@ -72,7 +72,7 @@
 "Новая версия не поддерживает этот Mac" = "The new version does not support this Mac";
 "Отключить и забыть. Для входа снова понадобится PIN" = "Disconnect and forget. The PIN will be required again";
 "Завершить сеанс" = "End session";
-"Запомненные устройства" = "Remembered devices";
+"Известные устройства" = "Known devices";
 "Последний вход" = "Last sign-in";
 "Забыть" = "Forget";
 "Эти устройства подключаются без PIN." = "These devices connect without the PIN.";

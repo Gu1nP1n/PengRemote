@@ -169,6 +169,8 @@ struct NativeTests {
         var fallback = false
         failed.start(device:"nonexistent-interface",ip:"127.0.0.1",suffix:"Office2",preferred:nil) { fallback = $0 == nil }
         precondition(fallback)
+        precondition(Announcement.record(host:"mac.local:8765") == Data([19]) + Data("host=mac.local:8765".utf8))
+        precondition(Announcement.record(host:String(repeating:"a",count:251)) == nil)
         let local = LAN(device:"lo0",ip:"127.0.0.1",mask:UInt32(0xff000000).bigEndian)
         precondition(local.contains(IPv4Address("127.0.0.1")!))
         precondition(!local.contains(IPv4Address("192.168.1.1")!))
@@ -341,11 +343,19 @@ struct NativeTests {
         server.onTrustedChange { saved.list = $0 }
         let key = P256.Signing.PrivateKey()
         let publicKey = key.publicKey.x963Representation.base64EncodedString()
-        _ = try call("/trust",["token":"unknown","key":publicKey],status:403)
+        _ = try call("/trust",["token":"unknown","key":publicKey,"name":""],status:403)
         let paired = try call("/login",["pin":"654321"])["token"] as! String
-        _ = try call("/trust",["token":paired,"key":"AAAA"],status:400)
-        let id = try call("/trust",["token":paired,"key":publicKey])["device"] as! String
+        _ = try call("/trust",["token":paired,"key":"AAAA","name":""],status:400)
+        let id = try call("/trust",["token":paired,"key":publicKey,"name":" Мой\niPhone "])["device"] as! String
         precondition(server.devices.count == 1 && server.devices[0].trusted && saved.list.map(\.id) == [id])
+        precondition(server.devices[0].title == "Мой iPhone" && saved.list[0].name == "Браузер")
+        // The same device may change its name.
+        _ = try call("/trust",["token":paired,"key":publicKey,"name":String(repeating:"я",count:60)])
+        precondition(saved.list.count == 1 && saved.list[0].title?.count == 40)
+        // Entries saved before names existed still load.
+        let old = #"[{"id":"a","key":"AAAA","name":"iPhone","added":0,"lastSeen":0}]"#
+        let loaded = try JSONDecoder().decode([TrustedDevice].self,from:Data(old.utf8))
+        precondition(loaded[0].title == nil)
         func signed(_ key: P256.Signing.PrivateKey, _ target: String, _ nonce: String) throws -> [String:Any] {
             let proof = try key.signature(for:TrustedDevice.message(host:target,nonce:nonce))
             return ["device":id,"nonce":nonce,"signature":proof.derRepresentation.base64EncodedString()]
@@ -378,11 +388,11 @@ struct NativeTests {
         server.reset(pin:"")
         Thread.sleep(forTimeInterval:0.1)
         let open = try call("/login",["pin":""])["token"] as! String
-        _ = try call("/trust",["token":open,"key":publicKey],status:409)
+        _ = try call("/trust",["token":open,"key":publicKey,"name":""],status:409)
         server.reset(pin:"654321")
         Thread.sleep(forTimeInterval:0.1)
         let again = try call("/login",["pin":"654321"])["token"] as! String
-        _ = try call("/trust",["token":again,"key":publicKey])
+        _ = try call("/trust",["token":again,"key":publicKey,"name":""])
         _ = try call("/forget",["token":again])
         precondition(saved.list.isEmpty && server.devices.isEmpty)
         server.reset(pin:"654321")
