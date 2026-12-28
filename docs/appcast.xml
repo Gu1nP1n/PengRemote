@@ -1,9 +1,35 @@
-<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+<?xml version="1.0" standalone="yes"?>
+<!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+-->
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
         <title>PengRemote</title>
         <sparkle:bundleIdentifier>local.pengremote.PengRemote</sparkle:bundleIdentifier>
+        <item>
+            <title>1.2.0</title>
+            <pubDate>Mon, 28 Dec 2026 17:05:46 +0300</pubDate>
+            <link>https://github.com/Gu1nP1n/PengRemote</link>
+            <sparkle:version>125</sparkle:version>
+            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## PengRemote 1.2.0
+
+- Клавиатура: длинный текст удаляется целиком, поле на телефоне очищается после отправки сообщения.
+- Клавиатура iPhone больше не открывается сама, появилась кнопка «Очистить».
+- Громкость при звуке через HDMI: если Mac не может её менять, пульт нажимает стрелки вверх и вниз, а для «Без звука» M. Отключается в настройках.
+- Подготовка к приложению для iPhone и iPad: поиск Mac в сети, вход без PIN и список известных устройств.
+
+---
+
+- Keyboard: long text is deleted at once, and the field on your phone clears after you send a message.
+- The iPhone keyboard no longer opens by itself, and there is a new Clear button.
+- Volume over HDMI: when the Mac cannot change it, the remote presses the up and down arrows, and M to mute. You can turn this off in Settings.
+- Groundwork for the iPhone and iPad app: finding your Mac on the network, connecting without the PIN and a list of known devices.
+]]></description>
+            <enclosure url="https://github.com/Gu1nP1n/PengRemote/releases/download/v1.2.0/PengRemote-1.2.0-macOS-arm64.dmg" length="4706913" type="application/octet-stream" sparkle:edSignature="qs/cVqMhK97J4xXIfGqMxyHbBaefP5HcM9dIPnkgNjVsMGy/uJXAwh45MkuLSD6PQ9R5NudhWz4ljv9uQ3qgAQ=="/>
+        </item>
         <item>
             <title>1.1.0</title>
             <pubDate>Tue, 22 Dec 2026 21:13:32 +0300</pubDate>
@@ -28,10 +54,11 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 - In-app updates.
 - When moving from 1.0.1, grant Accessibility access once more: click Request Access.
 ]]></description>
-            <enclosure url="https://github.com/Gu1nP1n/PengRemote/releases/download/v1.1.0/PengRemote-1.1.0-macOS-arm64.dmg" length="4627012" type="application/octet-stream" sparkle:edSignature="dxmbqFashelCb1Bi3xzYNv/fd42X6LQfoGDqU8+6ASau162xoC3M1Z2UtF7gLPKcUSTW4dyU4UyK8ZKqRokuBg=="></enclosure>
+            <enclosure url="https://github.com/Gu1nP1n/PengRemote/releases/download/v1.1.0/PengRemote-1.1.0-macOS-arm64.dmg" length="4627012" type="application/octet-stream" sparkle:edSignature="dxmbqFashelCb1Bi3xzYNv/fd42X6LQfoGDqU8+6ASau162xoC3M1Z2UtF7gLPKcUSTW4dyU4UyK8ZKqRokuBg=="/>
         </item>
     </channel>
-</rss><!-- sparkle-signatures:
-edSignature: yhyh4OEpf7UUnTWPrVrzrCVfCHwlhgdwmikeOhoEEgVbd+2ecXjg3sq/bo0Y2gyEKWTBcyFASuDUogWyW/bjDg==
-length: 2470
+</rss>
+<!-- sparkle-signatures:
+edSignature: hUwJljdDXzMmLkcwc2lGt+KGWvTu1LdjwRlU8IhDOqt7KlMH9MBnMp7fFP+suLPFRI8bqpJ7UBF7vGnMRbjaBw==
+length: 4532
 -->
