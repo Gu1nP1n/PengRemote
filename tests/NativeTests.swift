@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import CryptoKit
 import Network
 
 @main
@@ -335,6 +336,57 @@ struct NativeTests {
         _ = try call("/session",["token":issued[1]])
         server.reset(pin:"654321")
         _ = try call("/session",["token":issued[8]],status:403)
+        // A device remembered after a PIN login signs in with its key.
+        let saved = Saved()
+        server.onTrustedChange { saved.list = $0 }
+        let key = P256.Signing.PrivateKey()
+        let publicKey = key.publicKey.x963Representation.base64EncodedString()
+        _ = try call("/trust",["token":"unknown","key":publicKey],status:403)
+        let paired = try call("/login",["pin":"654321"])["token"] as! String
+        _ = try call("/trust",["token":paired,"key":"AAAA"],status:400)
+        let id = try call("/trust",["token":paired,"key":publicKey])["device"] as! String
+        precondition(server.devices.count == 1 && server.devices[0].trusted && saved.list.map(\.id) == [id])
+        func signed(_ key: P256.Signing.PrivateKey, _ target: String, _ nonce: String) throws -> [String:Any] {
+            let proof = try key.signature(for:TrustedDevice.message(host:target,nonce:nonce))
+            return ["device":id,"nonce":nonce,"signature":proof.derRepresentation.base64EncodedString()]
+        }
+        func nonce() throws -> String { try call("/challenge",["device":id])["nonce"] as! String }
+        server.reset(pin:"654321")
+        Thread.sleep(forTimeInterval:0.1)
+        _ = try call("/session",["token":paired],status:403)
+        _ = try call("/challenge",["device":"unknown"],status:403)
+        // Another key, another address, an invented challenge and a repeated one.
+        _ = try call("/login",signed(P256.Signing.PrivateKey(),host,nonce()),status:403)
+        _ = try call("/login",signed(key,"192.168.1.1:8765",nonce()),status:403)
+        _ = try call("/login",signed(key,host,"invented"),status:403)
+        let once = try signed(key,host,nonce())
+        let renewed = try call("/login",once)["token"] as! String
+        _ = try call("/session",["token":renewed])
+        _ = try call("/login",once,status:403)
+        // A second login replaces the first session of the same device.
+        let latest = try call("/login",signed(key,host,nonce()))["token"] as! String
+        _ = try call("/session",["token":renewed],status:403)
+        precondition(server.devices.count == 1)
+        // Disconnecting forgets the device.
+        let pending = try signed(key,host,nonce())
+        server.disconnect(server.devices[0].id)
+        precondition(saved.list.isEmpty && server.devices.isEmpty)
+        _ = try call("/session",["token":latest],status:403)
+        _ = try call("/login",pending,status:403)
+        _ = try call("/challenge",["device":id],status:403)
+        // Without a PIN nobody is remembered.
+        server.reset(pin:"")
+        Thread.sleep(forTimeInterval:0.1)
+        let open = try call("/login",["pin":""])["token"] as! String
+        _ = try call("/trust",["token":open,"key":publicKey],status:409)
+        server.reset(pin:"654321")
+        Thread.sleep(forTimeInterval:0.1)
+        let again = try call("/login",["pin":"654321"])["token"] as! String
+        _ = try call("/trust",["token":again,"key":publicKey])
+        _ = try call("/forget",["token":again])
+        precondition(saved.list.isEmpty && server.devices.isEmpty)
+        server.reset(pin:"654321")
+        Thread.sleep(forTimeInterval:0.1)
         for _ in 0..<6 { _ = try call("/login",["pin":"111111"],status:403) }
         _ = try call("/login",["pin":"111111"],status:429)
         print("Native loopback checks passed. No system events sent.")
@@ -392,5 +444,6 @@ struct NativeTests {
     }
 
     final class Response: @unchecked Sendable { var cache: String?; var code = 0; var body = Data() }
+    final class Saved: @unchecked Sendable { var list = [TrustedDevice]() }
     enum TestError: Error { case failed(String) }
 }

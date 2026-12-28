@@ -86,9 +86,9 @@ final class Server {
 
     var state: ((Result<String,Error>) -> Void)?
 
-    init(lan: LAN, pin: String, assets: URL, port: UInt16 = 8765, simulate: Bool = false) throws {
+    init(lan: LAN, pin: String, trusted: [TrustedDevice] = [], assets: URL, port: UInt16 = 8765, simulate: Bool = false) throws {
         self.lan = lan
-        remote = try Remote(pin:pin,assets:assets,queue:queue,simulate:simulate)
+        remote = try Remote(pin:pin,trusted:trusted,assets:assets,queue:queue,simulate:simulate)
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let config = NWParameters(tls:nil,tcp:tcp)
@@ -142,6 +142,9 @@ final class Server {
 
     var devices: [RemoteDevice] { queue.sync { remote.devices } }
     func disconnect(_ id: UUID) { queue.sync { remote.disconnect(id) } }
+    func forget(_ device: String) { queue.sync { remote.forget(device) } }
+    /// Called on the server's queue.
+    func onTrustedChange(_ handler: @escaping ([TrustedDevice]) -> Void) { queue.sync { remote.trustedChanged = handler } }
 
     func reset(pin: String) {
         queue.sync {
@@ -206,7 +209,7 @@ final class Server {
                     self.send(reply,to:client,finish:done || reply.code >= 400)
                 case .post(let path, let body, let device):
                     client.active = true
-                    self.remote.handle(path,body,device:device,address:client.address.debugDescription) { [weak self,weak client] reply in
+                    self.remote.handle(path,body,device:device,address:client.address.debugDescription,host:client.authority) { [weak self,weak client] reply in
                         guard let self, let client else { return }
                         self.send(reply,to:client,finish:done || reply.code >= 400)
                     }
@@ -265,11 +268,11 @@ final class Server {
         guard Self.accepts(host:headers["host"]?.lowercased(),ip:host,alias:alias,
                            origin:headers["origin"],post:first[0] == "POST"),
               headers["transfer-encoding"] == nil else { return .reply(Reply(403,"Неверный адрес")) }
+        client.authority = headers["host"]?.lowercased() ?? ""
         let path = String(first[1])
         let body = data[marker.upperBound...]
         if first[0] == "GET" || first[0] == "HEAD" {
             guard body.isEmpty, headers["content-length"] == nil || headers["content-length"] == "0" else { throw Invalid.request }
-            client.authority = headers["host"]?.lowercased() ?? ""
             if path == "/ws" {
                 guard first[0] == "GET", headers["origin"] == "http://" + client.authority,
                       let handshake = WebSocket.handshake(headers) else { return .reply(Reply(403,"Недопустимый источник")) }

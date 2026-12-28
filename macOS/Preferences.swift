@@ -127,6 +127,29 @@ struct PreferencesView: View {
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(9)
             }
+            if !model.trusted.isEmpty {
+                GroupBox {
+                    VStack(alignment:.leading,spacing:8) {
+                        Label(model.t("Запомненные устройства"),systemImage:"iphone").font(.headline)
+                        ScrollView {
+                            VStack(spacing:6) {
+                                ForEach(model.trusted) { device in
+                                    HStack {
+                                        VStack(alignment:.leading) {
+                                            Text(model.t(device.name))
+                                            Text(model.t("Последний вход") + " " + device.lastSeen.formatted(date:.abbreviated,time:.shortened))
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Button(model.t("Забыть")) { model.forget(device) }.controlSize(.small)
+                                    }.frame(height:36)
+                                }
+                            }
+                        }.frame(height:CGFloat(min(3,model.trusted.count)*42))
+                        Text(model.t("Эти устройства подключаются без PIN.")).font(.caption).foregroundStyle(.secondary)
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(9)
+                }
+            }
             UpdatesView(model:model,updates:model.updates)
             HStack {
                 Button(model.t("Сбросить")) { applyName(reset:true) }

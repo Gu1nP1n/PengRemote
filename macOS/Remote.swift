@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SystemConfiguration
 
@@ -25,6 +26,19 @@ struct RemoteDevice: Identifiable, Equatable {
     let name: String
     let address: String
     let lastSeen: Date
+    let trusted: Bool
+}
+
+/// A device that signs in with its own key instead of the PIN. Only the public half is stored here.
+struct TrustedDevice: Codable, Identifiable, Equatable {
+    let id: String
+    let key: Data
+    let name: String
+    let added: Date
+    var lastSeen: Date
+
+    /// The host ties a signature to the address the device believes it is talking to.
+    static func message(host: String, nonce: String) -> Data { Data("PengRemote login\n\(host)\n\(nonce)".utf8) }
 }
 
 private struct RateLimit {
@@ -46,6 +60,11 @@ final class Remote {
         let start = ProcessInfo.processInfo.systemUptime
         var recent = [String]()
         var requests = RateLimit()
+        var device: String?
+    }
+    private struct Challenge {
+        let device: String
+        let limit: TimeInterval
     }
     private struct Job {
         let token: String
@@ -58,6 +77,9 @@ final class Remote {
     private var failures = [String:RateLimit]()
     private var strangers = [String:RateLimit]()
     private var allFailures = RateLimit()
+    private var challenges = [String:Challenge]()
+    private var trusted: [TrustedDevice]
+    var trustedChanged: (([TrustedDevice]) -> Void)?
     private var waiting = [Job]()
     private let player: InputPlayer
     private var dragOwner: String?
@@ -66,8 +88,9 @@ final class Remote {
     private let files: [String:Reply]
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    init(pin: String, assets: URL, queue: DispatchQueue, simulate: Bool = false) throws {
+    init(pin: String, trusted: [TrustedDevice], assets: URL, queue: DispatchQueue, simulate: Bool = false) throws {
         self.pin = pin
+        self.trusted = trusted
         player = InputPlayer(queue:queue,simulate:simulate)
         var files = [String:Reply]()
         let resources = ["index.html":"text/html; charset=utf-8", "remote.css":"text/css; charset=utf-8",
@@ -101,14 +124,27 @@ final class Remote {
 
     var devices: [RemoteDevice] {
         sessions.values.sorted { $0.start < $1.start }.map {
-            RemoteDevice(id:$0.id,name:$0.name,address:$0.address,lastSeen:$0.lastSeen)
+            RemoteDevice(id:$0.id,name:$0.name,address:$0.address,lastSeen:$0.lastSeen,trusted:$0.device != nil)
         }
     }
 
     func disconnect(_ id: UUID) {
-        guard let token = sessions.first(where: { $0.value.id == id })?.key else { return }
+        guard let (token,session) = sessions.first(where: { $0.value.id == id }) else { return }
+        // A remembered device would return by itself, so it has to be forgotten as well.
+        if let device = session.device { forget(device) } else { end(token) }
+    }
+
+    private func end(_ token: String) {
         if dragOwner == token { release() }
         sessions.removeValue(forKey:token)
+    }
+
+    func forget(_ device: String) {
+        for token in sessions.filter({ $0.value.device == device }).keys { end(token) }
+        challenges = challenges.filter { $0.value.device != device }
+        guard trusted.contains(where: { $0.id == device }) else { return }
+        trusted.removeAll { $0.id == device }
+        trustedChanged?(trusted)
     }
 
     func reset(pin: String) {
@@ -116,6 +152,7 @@ final class Remote {
         waiting.removeAll()
         release()
         sessions.removeAll()
+        challenges.removeAll()
         failures.removeAll()
         strangers.removeAll()
         allFailures = RateLimit()
@@ -160,7 +197,7 @@ final class Remote {
         }
     }
 
-    private var name: String { SCDynamicStoreCopyComputerName(nil,nil) as String? ?? "Mac" }
+    private var computer: String { SCDynamicStoreCopyComputerName(nil,nil) as String? ?? "Mac" }
 
     func file(_ path: String) -> Reply {
         if path == "/pairing" { return Reply(200,["pinRequired": !pin.isEmpty]) }
@@ -174,12 +211,30 @@ final class Remote {
         return true
     }
 
-    private func login(_ d: [String:Any], device: String, address: String, time: TimeInterval) -> Reply {
+    private func login(_ d: [String:Any], device: String, address: String, host: String, time: TimeInterval) -> Reply {
         failures = failures.filter { var limit = $0.value; return limit.count(at:time,window:60) > 0 }
         // The total bounds guessing from several addresses at once.
         guard failures[address,default:RateLimit()].count(at:time,window:60) < 6,
               allFailures.count(at:time,window:60) < 30 else {
             return Reply(429,"Подождите минуту перед следующей попыткой")
+        }
+        if d.count == 3, let id = d["device"] as? String, let nonce = d["nonce"] as? String,
+           let signature = (d["signature"] as? String).flatMap({ Data(base64Encoded:$0) }) {
+            // Every challenge works once, even when the signature is wrong.
+            let challenge = challenges.removeValue(forKey:nonce)
+            guard let challenge, challenge.device == id, time < challenge.limit,
+                  let index = trusted.firstIndex(where: { $0.id == id }),
+                  let key = try? P256.Signing.PublicKey(x963Representation:trusted[index].key),
+                  let proof = try? P256.Signing.ECDSASignature(derRepresentation:signature),
+                  key.isValidSignature(proof,for:TrustedDevice.message(host:host,nonce:nonce)) else {
+                failures[address,default:RateLimit()].add(time)
+                allFailures.add(time)
+                return Reply(403,"Устройство не подтверждено")
+            }
+            for token in sessions.filter({ $0.value.device == id }).keys { end(token) }
+            trusted[index].lastSeen = Date()
+            trustedChanged?(trusted)
+            return open(device,address,trusted:id)
         }
         guard d.count == 1, let entered = d["pin"] as? String else { return Reply(400,"Проверьте данные запроса") }
         guard pin.isEmpty || entered == pin else {
@@ -187,25 +242,58 @@ final class Remote {
             allFailures.add(time)
             return Reply(403,"Неверный PIN")
         }
+        return open(device,address,trusted:nil)
+    }
+
+    private func open(_ name: String, _ address: String, trusted device: String?) -> Reply {
         if sessions.count >= 8, let first = sessions.min(by: { $0.value.start < $1.value.start })?.key {
             if dragOwner == first { release() }
             sessions.removeValue(forKey: first)
         }
         let token = UUID().uuidString + UUID().uuidString
-        sessions[token] = Session(name:device,address:address)
-        return Reply(200,["token":token,"computerName":name])
+        sessions[token] = Session(name:name,address:address)
+        sessions[token]!.device = device
+        return Reply(200,["token":token,"computerName":computer])
+    }
+
+    private func challenge(_ d: [String:Any], _ time: TimeInterval) -> Reply {
+        guard d.count == 1, let id = d["device"] as? String else { return Reply(400,"Проверьте данные запроса") }
+        guard trusted.contains(where: { $0.id == id }) else { return Reply(403,"Подключитесь по PIN") }
+        challenges = challenges.filter { time < $0.value.limit }
+        guard challenges.count < 64 else { return Reply(429,"Слишком много запросов") }
+        let nonce = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0).base64EncodedString() }
+        challenges[nonce] = Challenge(device:id,limit:time+30)
+        return Reply(200,["nonce":nonce])
+    }
+
+    /// Remembers the device behind a session that was opened with the PIN.
+    private func trust(_ token: String, _ encoded: Any?, _ time: TimeInterval) -> Reply {
+        guard !pin.isEmpty else { return Reply(409,"Защита PIN выключена") }
+        guard let raw = (encoded as? String).flatMap({ Data(base64Encoded:$0) }),
+              let key = try? P256.Signing.PublicKey(x963Representation:raw) else { return Reply(400,"Проверьте данные запроса") }
+        let id = SHA256.hash(data:key.x963Representation).prefix(16).map { String(format:"%02x",$0) }.joined()
+        for old in sessions.filter({ $0.key != token && $0.value.device == id }).keys { end(old) }
+        trusted.removeAll { $0.id == id }
+        if trusted.count >= 16, let oldest = trusted.min(by: { $0.lastSeen < $1.lastSeen }) { forget(oldest.id) }
+        trusted.append(TrustedDevice(id:id,key:key.x963Representation,name:sessions[token]!.name,added:Date(),lastSeen:Date()))
+        sessions[token]!.device = id
+        trustedChanged?(trusted)
+        return Reply(200,["device":id])
     }
 
     // The reply arrives once the command has been posted, possibly after earlier key sequences.
-    func handle(_ path: String, _ body: Data, device: String = "Browser", address: String, reply: @escaping (Reply) -> Void) {
+    func handle(_ path: String, _ body: Data, device: String = "Browser", address: String, host: String = "", reply: @escaping (Reply) -> Void) {
         let time = now
         let d = (try? JSONSerialization.jsonObject(with: body)) as? [String:Any]
         let token = d?["token"] as? String ?? ""
         guard path != "/login", sessions[token] != nil else {
             guard stranger(address,time) else { return reply(Reply(429,"Слишком много запросов")) }
             guard let d else { return reply(Reply(400,"Проверьте данные запроса")) }
-            return reply(path == "/login" ? login(d,device:device,address:address,time:time)
-                                          : Reply(403,"Подключитесь заново"))
+            switch path {
+            case "/login": return reply(login(d,device:device,address:address,host:host,time:time))
+            case "/challenge": return reply(challenge(d,time))
+            default: return reply(Reply(403,"Подключитесь заново"))
+            }
         }
         guard let d, sessions[token]!.requests.count(at:time,window:1) < 90 else {
             return reply(Reply(429,"Слишком много запросов"))
@@ -213,13 +301,18 @@ final class Remote {
         sessions[token]!.requests.add(time)
         sessions[token]!.lastSeen = Date()
         if path == "/logout" && d.count == 1 {
-            if dragOwner == token { release() }
-            sessions.removeValue(forKey:token)
+            end(token)
+            return reply(Reply(200,"OK"))
+        }
+        if path == "/trust" && d.count == 2 { return reply(trust(token,d["key"],time)) }
+        // The device itself asks to be forgotten.
+        if path == "/forget" && d.count == 1 {
+            if let device = sessions[token]!.device { forget(device) } else { end(token) }
             return reply(Reply(200,"OK"))
         }
         // An open WebSocket checks its session in place, which also keeps the socket alive.
         if path == "/session" && d.count == 1 || path == "/command" && d.count == 2 && d["cmd"] as? String == "session" {
-            return reply(Reply(200,["computerName":name]))
+            return reply(Reply(200,["computerName":computer]))
         }
         guard path == "/command", let args = arguments(d) else { return reply(Reply(400,"Проверьте данные запроса")) }
         let job = Job(token:token,id:d["id"] as? String,args:args,reply:reply)

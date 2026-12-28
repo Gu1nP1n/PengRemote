@@ -22,7 +22,7 @@
 "QR-код адреса пульта" = "Remote address QR code";
 "QR по IP" = "IP QR code";
 "Новый PIN" = "New PIN";
-"Завершить все сеансы и создать новый PIN" = "End all sessions and generate a new PIN";
+"Завершить все сеансы и создать новый PIN. Запомненные устройства подключатся снова." = "End all sessions and create a new PIN. Remembered devices will reconnect.";
 "Без PIN" = "No PIN";
 "адрес Bonjour" = "Bonjour address";
 "IP-адрес" = "IP address";
@@ -70,3 +70,9 @@
 "Устанавливать автоматически" = "Install automatically";
 "Установка произойдёт при выходе из PengRemote и не прервёт управление." = "Updates install when you quit PengRemote and never interrupt control.";
 "Новая версия не поддерживает этот Mac" = "The new version does not support this Mac";
+"Отключить и забыть. Для входа снова понадобится PIN" = "Disconnect and forget. The PIN will be required again";
+"Завершить сеанс" = "End session";
+"Запомненные устройства" = "Remembered devices";
+"Последний вход" = "Last sign-in";
+"Забыть" = "Forget";
+"Эти устройства подключаются без PIN." = "These devices connect without the PIN.";

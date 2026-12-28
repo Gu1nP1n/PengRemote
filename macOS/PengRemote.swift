@@ -95,6 +95,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
     @Published var starting = false
     @Published var qr: NSImage?
     @Published var devices = [RemoteDevice]()
+    @Published private(set) var trusted = UserDefaults.standard.data(forKey:"trustedDevices")
+        .flatMap { try? JSONDecoder().decode([TrustedDevice].self,from:$0) } ?? []
     private var item: NSStatusItem?
     private let panel = NSPopover()
     private var preferencesWindow: NSWindow?
@@ -161,6 +163,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         openPanel()
         return false
+    }
+
+    private func saveTrusted(_ value: [TrustedDevice]) {
+        trusted = value
+        UserDefaults.standard.set(try? JSONEncoder().encode(value),forKey:"trustedDevices")
+    }
+
+    func forget(_ device: TrustedDevice) {
+        saveTrusted(trusted.filter { $0.id != device.id })
+        server?.forget(device.id)
+        devices = server?.devices ?? []
     }
 
     func disconnect(_ device: RemoteDevice) {
@@ -249,8 +262,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
         starting = true
         message = "Запуск…"
         do {
-            let service = try Server(lan:selected,pin:pin,assets:resources)
+            let service = try Server(lan:selected,pin:pin,trusted:trusted,assets:resources)
             server = service
+            service.onTrustedChange { [weak self,weak service] value in
+                DispatchQueue.main.async {
+                    guard let self, let service, self.server === service else { return }
+                    self.saveTrusted(value)
+                }
+            }
             service.state = { [weak self,weak service] result in
                 DispatchQueue.main.async {
                     guard let self, let service, self.server === service else { return }
@@ -461,7 +480,7 @@ struct RemotePanel: View {
                             Text(model.pin).font(.system(size:26,weight:.semibold,design:.monospaced))
                                 .tracking(2).foregroundStyle(amber).textSelection(.enabled)
                             Button(model.t("Новый PIN")) { model.updatePIN(enabled:true) }
-                                .help(model.t("Завершить все сеансы и создать новый PIN"))
+                                .help(model.t("Завершить все сеансы и создать новый PIN. Запомненные устройства подключатся снова."))
                         } else { Label(model.t("Без PIN"),systemImage:"lock.open").foregroundStyle(amber) }
                     }
                 }
@@ -494,6 +513,7 @@ struct RemotePanel: View {
                                         }
                                         Spacer()
                                         Button(model.t("Отключить")) { model.disconnect(device) }.controlSize(.small)
+                                            .help(model.t(device.trusted ? "Отключить и забыть. Для входа снова понадобится PIN" : "Завершить сеанс"))
                                     }.frame(height:36)
                                 }
                             }
