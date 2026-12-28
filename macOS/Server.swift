@@ -143,6 +143,8 @@ final class Server {
     var devices: [RemoteDevice] { queue.sync { remote.devices } }
     func disconnect(_ id: UUID) { queue.sync { remote.disconnect(id) } }
     func onFieldLength(_ handler: @escaping () -> Int?) { queue.sync { remote.fieldLength = handler } }
+    func onVolume(_ adjustable: @escaping (String) -> Bool) { queue.sync { remote.volumeAdjustable = adjustable } }
+    func setVolumeArrows(_ on: Bool) { queue.sync { remote.volumeArrows = on } }
     func forget(_ device: String) { queue.sync { remote.forget(device) } }
     /// Called on the server's queue.
     func onTrustedChange(_ handler: @escaping ([TrustedDevice]) -> Void) { queue.sync { remote.trustedChanged = handler } }

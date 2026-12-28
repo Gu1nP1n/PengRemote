@@ -77,80 +77,102 @@ struct PreferencesView: View {
             Picker(model.t("Язык приложения"),selection:$model.language) {
                 Text("Русский").tag("ru")
                 Text("English").tag("en")
-            }.pickerStyle(.segmented)
-            GroupBox {
-                VStack(alignment:.leading,spacing:9) {
-                    HStack {
-                        Text(model.t("Запускать при входе в macOS"))
-                        Spacer()
-                        Toggle(model.t("Запускать при входе в macOS"),isOn:Binding(
-                            get:{ login.registered },set:login.setEnabled
-                        )).labelsHidden().toggleStyle(.switch)
-                    }
-                    Button(model.t("Настройки автозапуска")) { SMAppService.openSystemSettingsLoginItems() }
-                        .controlSize(.small)
-                    if let failure = login.failure {
-                        Text(failure).foregroundStyle(.red)
-                    }
-                    Divider()
-                    HStack {
-                        Text(model.t("Защита PIN"))
-                        Spacer()
-                        Toggle(model.t("Защита PIN"),isOn:Binding(get:{ model.pinProtected },set:{ enabled in
-                            if enabled { model.updatePIN(enabled:true) } else { warning = true }
-                        })).labelsHidden().toggleStyle(.switch).disabled(model.address.isEmpty)
-                    }
-                    Text(model.t("Только для доверенной сети. HTTP без шифрования."))
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal:false,vertical:true)
-                }.padding(9)
-            }
-            GroupBox {
-                VStack(alignment:.leading,spacing:10) {
-                    Label(model.t("Имя пульта в сети"),systemImage:"network").font(.headline)
-                    Toggle(model.t("Использовать имя Mac"),isOn:$automatic)
-                    if !automatic {
-                        TextField(model.t("Например, Office2"),text:$draft).textFieldStyle(.roundedBorder)
-                        Text(model.t("От 1 до 32 символов. Только A–Z, a–z и 0–9."))
-                            .font(.caption).foregroundStyle(Bonjour.valid(draft) ? Color.secondary : Color.orange)
-                    }
-                    if Bonjour.valid(suffix) {
-                        Text("pengremote-\(suffix.lowercased()).local:8765")
-                            .font(.callout.monospaced()).textSelection(.enabled)
-                    }
-                    if shortcutNotice != nil {
-                        Label(model.t("Обновите ярлык на экране «Домой»"),systemImage:"arrow.triangle.2.circlepath")
-                            .foregroundStyle(.orange)
-                    } else {
-                        Text(model.t("Имя видно в локальной сети. Если оно занято, добавится номер."))
-                            .foregroundStyle(.secondary)
-                    }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(9)
-            }
-            if !model.trusted.isEmpty {
-                GroupBox {
-                    VStack(alignment:.leading,spacing:8) {
-                        Label(model.t("Известные устройства"),systemImage:"iphone").font(.headline)
-                        ScrollView {
-                            VStack(spacing:6) {
-                                ForEach(model.trusted) { device in
-                                    HStack {
-                                        VStack(alignment:.leading) {
-                                            Text(device.title ?? model.t(device.name)).lineLimit(1)
-                                            Text(model.t("Последний вход") + " " + device.lastSeen.formatted(date:.abbreviated,time:.shortened))
-                                                .font(.caption).foregroundStyle(.secondary)
-                                        }
-                                        Spacer()
-                                        Button(model.t("Забыть")) { model.forget(device) }.controlSize(.small)
-                                    }.frame(height:36)
-                                }
+            }.pickerStyle(.segmented).frame(width:410)
+            // One column would not fit on the screen of a small MacBook.
+            HStack(alignment:.top,spacing:16) {
+                VStack(spacing:16) {
+                    GroupBox {
+                        VStack(alignment:.leading,spacing:9) {
+                            HStack {
+                                Text(model.t("Запускать при входе в macOS"))
+                                Spacer()
+                                Toggle(model.t("Запускать при входе в macOS"),isOn:Binding(
+                                    get:{ login.registered },set:login.setEnabled
+                                )).labelsHidden().toggleStyle(.switch)
                             }
-                        }.frame(height:CGFloat(min(3,model.trusted.count)*42))
-                        Text(model.t("Эти устройства подключаются без PIN.")).font(.caption).foregroundStyle(.secondary)
-                    }.frame(maxWidth:.infinity,alignment:.leading).padding(9)
-                }
+                            Button(model.t("Настройки автозапуска")) { SMAppService.openSystemSettingsLoginItems() }
+                                .controlSize(.small)
+                            if let failure = login.failure {
+                                Text(failure).foregroundStyle(.red)
+                            }
+                            Divider()
+                            HStack {
+                                Text(model.t("Защита PIN"))
+                                Spacer()
+                                Toggle(model.t("Защита PIN"),isOn:Binding(get:{ model.pinProtected },set:{ enabled in
+                                    if enabled { model.updatePIN(enabled:true) } else { warning = true }
+                                })).labelsHidden().toggleStyle(.switch).disabled(model.address.isEmpty)
+                            }
+                            Text(model.t("Только для доверенной сети. HTTP без шифрования."))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal:false,vertical:true)
+                        }.padding(9)
+                    }
+                    GroupBox {
+                        VStack(alignment:.leading,spacing:9) {
+                            HStack {
+                                Text(model.t("Если громкость недоступна, управлять стрелками"))
+                                Spacer()
+                                Toggle(model.t("Если громкость недоступна, управлять стрелками"),isOn:$model.volumeArrows)
+                                    .labelsHidden().toggleStyle(.switch)
+                            }
+                            Text(model.t(model.volumeArrows
+                                ? "При звуке через HDMI громкость часто меняет только телевизор. Тогда пульт нажимает ↑, ↓ и M в активной программе."
+                                : "При звуке через HDMI пульт сообщит, что громкость регулируется на телевизоре."))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal:false,vertical:true)
+                        }.padding(9)
+                    }
+                    UpdatesView(model:model,updates:model.updates)
+                }.frame(width:410)
+                VStack(spacing:16) {
+                    GroupBox {
+                        VStack(alignment:.leading,spacing:10) {
+                            Label(model.t("Имя пульта в сети"),systemImage:"network").font(.headline)
+                            Toggle(model.t("Использовать имя Mac"),isOn:$automatic)
+                            if !automatic {
+                                TextField(model.t("Например, Office2"),text:$draft).textFieldStyle(.roundedBorder)
+                                Text(model.t("От 1 до 32 символов. Только A–Z, a–z и 0–9."))
+                                    .font(.caption).foregroundStyle(Bonjour.valid(draft) ? Color.secondary : Color.orange)
+                            }
+                            if Bonjour.valid(suffix) {
+                                Text("pengremote-\(suffix.lowercased()).local:8765")
+                                    .font(.callout.monospaced()).textSelection(.enabled)
+                            }
+                            if shortcutNotice != nil {
+                                Label(model.t("Обновите ярлык на экране «Домой»"),systemImage:"arrow.triangle.2.circlepath")
+                                    .foregroundStyle(.orange)
+                            } else {
+                                Text(model.t("Имя видно в локальной сети. Если оно занято, добавится номер."))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(9)
+                    }
+                    if !model.trusted.isEmpty {
+                        GroupBox {
+                            VStack(alignment:.leading,spacing:8) {
+                                Label(model.t("Известные устройства"),systemImage:"iphone").font(.headline)
+                                ScrollView {
+                                    VStack(spacing:6) {
+                                        ForEach(model.trusted) { device in
+                                            HStack {
+                                                VStack(alignment:.leading) {
+                                                    Text(device.title ?? model.t(device.name)).lineLimit(1)
+                                                    Text(model.t("Последний вход") + " " + device.lastSeen.formatted(date:.abbreviated,time:.shortened))
+                                                        .font(.caption).foregroundStyle(.secondary)
+                                                }
+                                                Spacer()
+                                                Button(model.t("Забыть")) { model.forget(device) }.controlSize(.small)
+                                            }.frame(height:36)
+                                        }
+                                    }
+                                }.frame(height:CGFloat(min(3,model.trusted.count)*42))
+                                Text(model.t("Эти устройства подключаются без PIN.")).font(.caption).foregroundStyle(.secondary)
+                            }.frame(maxWidth:.infinity,alignment:.leading).padding(9)
+                        }
+                    }
+                }.frame(width:410)
             }
-            UpdatesView(model:model,updates:model.updates)
             HStack {
                 Button(model.t("Сбросить")) { applyName(reset:true) }
                 .help(model.t("Вернуть имя Mac, включить PIN и выключить автозапуск"))
@@ -159,7 +181,7 @@ struct PreferencesView: View {
                     .disabled(!changed || !Bonjour.valid(suffix)).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(22).frame(width:460).fixedSize(horizontal:false,vertical:true)
+        .padding(22).frame(width:880).fixedSize(horizontal:false,vertical:true)
         .background(Color(nsColor:.windowBackgroundColor))
         .task(id:shortcutNotice) {
             guard let notice = shortcutNotice else { return }

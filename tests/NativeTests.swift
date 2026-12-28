@@ -83,6 +83,12 @@ struct NativeTests {
         }
         let rightArrow = try MacInput.events(["key","right","2"])
         precondition(rightArrow[1].flags == [.maskControl,.maskSecondaryFn,.maskNumericPad])
+        // HDMI: the arrows and M replace the volume keys.
+        for (command, replaced) in ["up":["key","up","0"],"down":["key","down","0"],"mute":["key","m","0"],"play":["play"]] {
+            precondition(Volume.arguments([command],arrows:true,adjustable:{ _ in true }) == [command])
+            precondition(Volume.arguments([command],arrows:true,adjustable:{ _ in false }) == replaced)
+            precondition(Volume.arguments([command],arrows:false,adjustable:{ _ in false }) == (command == "play" ? ["play"] : nil))
+        }
         let copy = try MacInput.events(["key","c","8"])
         precondition(copy[1].flags == .maskCommand)
         print("Input checks passed, no events posted")
@@ -258,6 +264,15 @@ struct NativeTests {
         guard finished.wait(timeout:.now()+30) == .success else { throw TestError.failed("WebSocket timeout") }
         let user = ["token":token]
         _ = try call("/session",user)
+        server.onVolume { _ in false }
+        _ = try call("/command",["token":token,"cmd":"up"])
+        _ = try call("/command",["token":token,"cmd":"mute"])
+        server.setVolumeArrows(false)
+        _ = try call("/command",["token":token,"cmd":"mute"],status:409)
+        let volume = try call("/command",["token":token,"cmd":"down"],status:409)
+        precondition(volume["error"] as? String == "Громкость регулируется на телевизоре")
+        server.onVolume { _ in true }
+        _ = try call("/command",["token":token,"cmd":"down"])
         guard let second = try call("/login",["pin":"123456"])["token"] as? String else { throw TestError.failed("second") }
         let devices = server.devices
         precondition(devices.count == 2 && devices[1].address == "127.0.0.1")

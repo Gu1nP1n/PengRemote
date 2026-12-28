@@ -23,7 +23,7 @@ Control your Mac from Safari on iPhone or iPad over your local network. The macO
 ## Features
 
 - The panel opens when you launch or reopen the app. Devices shows valid sessions with device type, IP address and last request time. Click Disconnect to revoke a single session.
-- Control playback, volume and full-screen mode.
+- Control playback, volume and full-screen mode. When sound goes over HDMI and the Mac cannot change the volume, the remote presses the up and down arrow keys in the active app, and M to mute. You can turn this off in the Mac settings, and the remote will then say that the volume is adjusted on the TV.
 - Move the pointer, left-click, right-click or double-tap and hold to drag.
 - Scroll and zoom with two fingers. Swipe with three to switch desktops or view windows.
 - Type directly into the active window. Use shortcuts and Fn combinations such as Fn + ⌫ for forward delete.

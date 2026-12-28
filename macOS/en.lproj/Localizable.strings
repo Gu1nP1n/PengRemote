@@ -76,3 +76,6 @@
 "Последний вход" = "Last sign-in";
 "Забыть" = "Forget";
 "Эти устройства подключаются без PIN." = "These devices connect without the PIN.";
+"Если громкость недоступна, управлять стрелками" = "Use arrow keys when volume is unavailable";
+"При звуке через HDMI громкость часто меняет только телевизор. Тогда пульт нажимает ↑, ↓ и M в активной программе." = "With sound over HDMI, often only the TV can change the volume. The remote then presses ↑, ↓ and M in the active app.";
+"При звуке через HDMI пульт сообщит, что громкость регулируется на телевизоре." = "With sound over HDMI, the remote says that the volume is adjusted on the TV.";

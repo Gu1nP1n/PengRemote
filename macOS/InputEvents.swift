@@ -1,4 +1,5 @@
 import AppKit
+import AudioToolbox
 import Carbon.HIToolbox
 import IOKit.hidsystem
 
@@ -363,5 +364,30 @@ enum FocusedField {
     private static func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var result: CFTypeRef?
         return AXUIElementCopyAttributeValue(element,name as CFString,&result) == .success ? result : nil
+    }
+}
+
+/// Sound over HDMI often has no volume on the Mac: the TV sets it.
+enum Volume {
+    /// Returns what to press instead, or nothing when it is left to the TV. Video players use M to mute.
+    static func arguments(_ args: [String], arrows: Bool, adjustable: (String) -> Bool) -> [String]? {
+        guard let command = args.first, ["up","down","mute"].contains(command), !adjustable(command) else { return args }
+        return arrows ? ["key",command == "mute" ? "m" : command,"0"] : nil
+    }
+
+    static func adjustable(_ command: String) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector:kAudioHardwarePropertyDefaultOutputDevice,
+                                                 mScope:kAudioObjectPropertyScopeGlobal,mElement:kAudioObjectPropertyElementMain)
+        var device = AudioObjectID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject),&address,0,nil,&size,&device) == noErr,
+              device != kAudioObjectUnknown else { return true }
+        address.mScope = kAudioObjectPropertyScopeOutput
+        let volume = kAudioHardwareServiceDeviceProperty_VirtualMainVolume
+        return (command == "mute" ? [kAudioDevicePropertyMute,volume] : [volume]).contains { selector in
+            address.mSelector = selector
+            var settable = DarwinBoolean(false)
+            return AudioObjectHasProperty(device,&address)
+                && AudioObjectIsPropertySettable(device,&address,&settable) == noErr && settable.boolValue
+        }
     }
 }

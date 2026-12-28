@@ -84,6 +84,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
         }
     }
 
+    /// On until the owner turns it off.
+    @Published var volumeArrows = UserDefaults.standard.object(forKey:"volumeArrows") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(volumeArrows,forKey:"volumeArrows")
+            server?.setVolumeArrows(volumeArrows)
+        }
+    }
+
     static let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
     private static let english = Bundle.main.path(forResource:"en",ofType:"lproj").flatMap(Bundle.init(path:))
 
@@ -269,6 +277,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
         do {
             let service = try Server(lan:selected,pin:pin,trusted:trusted,assets:resources)
             server = service
+            service.setVolumeArrows(volumeArrows)
             service.onTrustedChange { [weak self,weak service] value in
                 DispatchQueue.main.async {
                     guard let self, let service, self.server === service else { return }

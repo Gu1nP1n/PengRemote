@@ -249,6 +249,7 @@ const english = {
   "Подождите минуту перед следующей попыткой": "Wait a minute before trying again",
   "Подключитесь заново": "Please reconnect",
   "Пульт занят": "Remote busy",
+  "Громкость регулируется на телевизоре": "Adjust the volume on your TV",
   "Перетаскивание завершено": "Drag ended",
   "Повторная отправка отменена": "Duplicate input skipped",
   "Разрешите PengRemote управление в настройках универсального доступа Mac.": "Allow PengRemote in Accessibility settings on your Mac.",

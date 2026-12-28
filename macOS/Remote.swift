@@ -87,6 +87,9 @@ final class Remote {
     private let player: InputPlayer
     private let queue: DispatchQueue
     var fieldLength: () -> Int? = FocusedField.length
+    var volumeAdjustable: (String) -> Bool = Volume.adjustable
+    /// Presses the arrow keys and M when the Mac cannot change the volume.
+    var volumeArrows = true
     private var dragOwner: String?
     private var dragLimit: TimeInterval = 0
     private var pin: String
@@ -368,6 +371,9 @@ final class Remote {
             }
             return
         }
+        guard let args = Volume.arguments(job.args,arrows:volumeArrows,adjustable:volumeAdjustable) else {
+            return job.reply(Reply(409,"Громкость регулируется на телевизоре"))
+        }
         if cmd == "dragStart" || cmd == "drag" {
             dragOwner = token
             dragLimit = now + 0.9
@@ -376,7 +382,7 @@ final class Remote {
             player.glide(cmd == "drag" ? .leftMouseDragged : .mouseMoved,x:x,y:y)
             return job.reply(Reply(200,"OK"))
         }
-        guard let sequence = try? player.sequence(job.args) else {
+        guard let sequence = try? player.sequence(args) else {
             release()
             return job.reply(Reply(400,"Проверьте данные запроса"))
         }
